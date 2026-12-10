@@ -79,7 +79,7 @@ export async function executeWithRetry(fn, opts = {}) {
 }`;
 
   const MASK_PREF_KEY = 'cx_reader_mask_chapters_v1';
-  const MAX_SAVED_PAGES = 30;
+  const MAX_SAVED_PAGES = 80;
 
   function createDisguisedTitle(index) {
     const base = FAKE_CHAPTER_TITLES[index % FAKE_CHAPTER_TITLES.length];
@@ -90,11 +90,12 @@ export async function executeWithRetry(fn, opts = {}) {
   function createChatUI(adapter) {
     const bookId =
       typeof adapter.getBookId === 'function' ? adapter.getBookId() : `${adapter.id}:default`;
-    const storageKey = `cx_reader_chapters_v2:${bookId}`;
+    const storageKey = `cx_reader_chapters_v3:${bookId}`;
 
     let isHidden = false;
     let isBossOpen = false;
     let isMaskChapters = loadMaskPref();
+    let usesNativeSidebar = false;
     let originalTitle = document.title || 'Reader';
     let originalFavicons = [];
     let pendingUserPrompt = null;
@@ -104,6 +105,12 @@ export async function executeWithRetry(fn, opts = {}) {
     let activeStream = null;
     let chaptersLoaded = false;
     let switchingGuard = null;
+    let autoSeek = null;
+
+    function stopAutoSeek() {
+      if (autoSeek && autoSeek.timer) clearTimeout(autoSeek.timer);
+      autoSeek = null;
+    }
 
     // Persisted reading state per chapter: { [chapterKey]: PageRecord[] }
     let pagesByChapter = loadAllChapterPages();
@@ -403,7 +410,58 @@ export async function executeWithRetry(fn, opts = {}) {
       return turn;
     }
 
+    function handleChapterSelected(chapterTitle, chapterIndex, isAlreadyCurrent, triggerAdapterSelect) {
+      if (isAlreadyCurrent && savedPages.length > 0) {
+        const scrollArea = document.getElementById('cx-chat-scroll');
+        if (scrollArea) scrollArea.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      const prevChapterNorm = normalizeTitle(currentChapterTitle);
+      const prevLastSig = savedPages.length > 0 ? savedPages[savedPages.length - 1].sig : '';
+
+      if (chapters.length > 0 && typeof chapterIndex === 'number') {
+        chapters = chapters.map((item) => ({
+          ...item,
+          active: item.index === chapterIndex
+        }));
+      }
+      currentChapterTitle = chapterTitle;
+      if (!usesNativeSidebar) renderChapterList();
+
+      if (activeStream) activeStream.cancel();
+      stopAutoSeek();
+      const feed = document.getElementById('cx-chat-feed');
+      if (feed) feed.innerHTML = '';
+
+      activeChapterKey = normalizeTitle(chapterTitle) || '__default__';
+      savedPages = pagesByChapter[activeChapterKey] || [];
+      // If chapter already has mid-chapter cached pages, clicking the chapter jumps underlying site
+      // to page 1, so any newly arriving uncached page should prepend at the top rather than append.
+      pendingDirection = savedPages.length > 0 ? 'prev' : 'next';
+      switchingGuard = {
+        fromChapter: prevChapterNorm,
+        toChapter: activeChapterKey,
+        fromSig: prevLastSig,
+        until: Date.now() + 4500
+      };
+
+      if (savedPages.length > 0) {
+        restoreSavedPagesToFeed();
+        if (triggerAdapterSelect && typeof adapter.selectChapter === 'function') {
+          adapter.selectChapter(chapterIndex);
+        }
+      } else {
+        updateFooterStatus();
+        showLoading(true);
+        if (triggerAdapterSelect && typeof adapter.selectChapter === 'function') {
+          adapter.selectChapter(chapterIndex);
+        }
+      }
+    }
+
     function renderChapterList() {
+      if (usesNativeSidebar) return;
       const list = document.getElementById('cx-history-list');
       if (!list) return;
       list.innerHTML = '';
@@ -439,48 +497,7 @@ export async function executeWithRetry(fn, opts = {}) {
 
         btn.addEventListener('click', () => {
           if (ch.synthetic || typeof adapter.selectChapter !== 'function') return;
-
-          if (isCurrent && savedPages.length > 0) {
-            const scrollArea = document.getElementById('cx-chat-scroll');
-            if (scrollArea) scrollArea.scrollTo({ top: 0, behavior: 'smooth' });
-            return;
-          }
-
-          const prevChapterNorm = normalizeTitle(currentChapterTitle);
-          const prevLastSig = savedPages.length > 0 ? savedPages[savedPages.length - 1].sig : '';
-
-          chapters = chapters.map((item) => ({
-            ...item,
-            active: item.index === ch.index
-          }));
-          currentChapterTitle = ch.title;
-          renderChapterList();
-
-          if (activeStream) activeStream.cancel();
-          const feed = document.getElementById('cx-chat-feed');
-          if (feed) feed.innerHTML = '';
-
-          // Switch to this chapter's local cache bucket (never wipe previously loaded chapters)
-          activeChapterKey = normalizeTitle(ch.title) || '__default__';
-          savedPages = pagesByChapter[activeChapterKey] || [];
-          pendingDirection = 'next';
-          switchingGuard = {
-            fromChapter: prevChapterNorm,
-            toChapter: activeChapterKey,
-            fromSig: prevLastSig,
-            until: Date.now() + 4500
-          };
-
-          if (savedPages.length > 0) {
-            // Instant render from local cache without re-loading or re-animating
-            restoreSavedPagesToFeed();
-            // Keep underlying site in sync quietly so "继续生成下文" continues from this chapter
-            adapter.selectChapter(ch.index);
-          } else {
-            updateFooterStatus();
-            showLoading(true);
-            adapter.selectChapter(ch.index);
-          }
+          handleChapterSelected(ch.title, ch.index, isCurrent, true);
         });
 
         list.appendChild(btn);
@@ -550,6 +567,13 @@ export async function executeWithRetry(fn, opts = {}) {
         });
     }
 
+    function scrollTurnIntoChat(el, smooth = true) {
+      const scrollArea = document.getElementById('cx-chat-scroll');
+      if (!scrollArea || !el) return;
+      const top = Math.max(0, el.offsetTop - 16);
+      scrollArea.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
+    }
+
     function appendBlocks(blocks) {
       const feed = document.getElementById('cx-chat-feed');
       if (!feed || !blocks || blocks.length === 0) return;
@@ -562,7 +586,13 @@ export async function executeWithRetry(fn, opts = {}) {
         const detectedNorm = normalizeTitle(
           (typeof adapter.getCurrentChapter === 'function' && adapter.getCurrentChapter()) || ''
         );
+        const blockHeadingNorm = normalizeTitle(blocks.find((b) => b.type === 'h')?.text || '');
+        const mismatchHeading =
+          Boolean(blockHeadingNorm) &&
+          Boolean(switchingGuard.toChapter) &&
+          blockHeadingNorm !== switchingGuard.toChapter;
         const stillOnOldChapter =
+          mismatchHeading ||
           (switchingGuard.fromChapter && detectedNorm === switchingGuard.fromChapter) ||
           (switchingGuard.fromSig && sig === switchingGuard.fromSig);
         if (now < switchingGuard.until && stillOnOldChapter) {
@@ -575,20 +605,37 @@ export async function executeWithRetry(fn, opts = {}) {
       refreshCurrentChapter(blocks);
       maybeLoadChapters();
 
-      // If this exact page is already in local history, ensure the feed is actually populated before returning
+      // If this exact page is already in local history, auto-seek past cached pages if user requested prev/next
       const existingIdx = savedPages.findIndex((p) => p.sig === sig);
       if (existingIdx !== -1) {
         if (feed.querySelectorAll('.cx-turn').length === 0) {
           restoreSavedPagesToFeed();
         }
-        const existingEl = feed.querySelector(`.cx-turn[data-sig="${CSS.escape(sig)}"]`);
-        if (existingEl) {
-          existingEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (autoSeek) {
+          const hitBoundary = autoSeek.lastSig === sig || autoSeek.steps >= autoSeek.maxSteps;
+          if (hitBoundary) {
+            const dir = autoSeek.direction;
+            stopAutoSeek();
+            hideLoading();
+            setEdgeHint(dir === 'prev' ? 'top' : 'bottom', dir === 'prev' ? '↑ 已到最前页' : '↓ 已到最新页');
+          } else {
+            autoSeek.steps += 1;
+            autoSeek.lastSig = sig;
+            const dir = autoSeek.direction;
+            autoSeek.timer = setTimeout(() => {
+              if (!autoSeek) return;
+              if (dir === 'prev') adapter.prev();
+              else adapter.next();
+            }, 220);
+            return;
+          }
         }
         pendingDirection = 'next';
         pendingUserPrompt = null;
         return;
       }
+
+      stopAutoSeek();
 
       const direction = pendingDirection;
       pendingDirection = 'next';
@@ -624,13 +671,13 @@ export async function executeWithRetry(fn, opts = {}) {
         savedPages.unshift(record);
         const turnEl = createTurnElement(record, false);
         feed.prepend(turnEl);
-        turnEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        scrollTurnIntoChat(turnEl, true);
       } else {
         savedPages.push(record);
         const turnEl = createTurnElement(record, true);
         feed.appendChild(turnEl);
         if (savedPages.length > 1) {
-          turnEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          scrollTurnIntoChat(turnEl, true);
         }
       }
 
@@ -648,10 +695,13 @@ export async function executeWithRetry(fn, opts = {}) {
       });
       updateFooterStatus();
 
-      // Scroll to the latest saved page so user continues right where they left off
+      // Scroll only the chat container itself (never call scrollIntoView which can jump sibling scrollbars)
+      const scrollArea = document.getElementById('cx-chat-scroll');
       const lastTurn = feed.lastElementChild;
-      if (lastTurn) {
-        setTimeout(() => lastTurn.scrollIntoView({ block: 'start' }), 50);
+      if (scrollArea && lastTurn) {
+        requestAnimationFrame(() => {
+          scrollArea.scrollTop = Math.max(0, lastTurn.offsetTop - 16);
+        });
       }
     }
 
@@ -675,14 +725,91 @@ export async function executeWithRetry(fn, opts = {}) {
 
       if (customPrompt) pendingUserPrompt = customPrompt;
       pendingDirection = 'next';
-      showLoading();
+      stopAutoSeek();
+      autoSeek = { direction: 'next', steps: 0, maxSteps: 15, lastSig: '', timer: null };
+      setEdgeHint('bottom', '✦ 正在生成下文…');
+      showLoading(true);
       adapter.next();
     }
 
     function requestPrevSegment() {
       if (activeStream) activeStream.finish();
       pendingDirection = 'prev';
+      stopAutoSeek();
+      autoSeek = { direction: 'prev', steps: 0, maxSteps: 15, lastSig: '', timer: null };
+      setEdgeHint('top', '✦ 正在加载上一段…');
       adapter.prev();
+    }
+
+    function setEdgeHint(edge, text) {
+      const el = document.getElementById(edge === 'top' ? 'cx-edge-top' : 'cx-edge-bottom');
+      if (!el) return;
+      el.textContent = text;
+      clearTimeout(el.__resetTimer);
+      el.__resetTimer = setTimeout(() => {
+        el.textContent =
+          edge === 'top'
+            ? '↑ 顶部继续上滚加载上一段'
+            : '↓ 底部继续下滚自动生成下文';
+      }, 1800);
+    }
+
+    function bindEdgeAutoLoad(scrollArea) {
+      let topOverscroll = 0;
+      let bottomOverscroll = 0;
+      let resetTimer = null;
+      let cooldownUntil = 0;
+
+      const clearAccum = () => {
+        topOverscroll = 0;
+        bottomOverscroll = 0;
+      };
+
+      scrollArea.addEventListener(
+        'wheel',
+        (e) => {
+          const now = Date.now();
+          if (now < cooldownUntil || loadingEl) return;
+
+          clearTimeout(resetTimer);
+          resetTimer = setTimeout(clearAccum, 600);
+
+          const atTop = scrollArea.scrollTop <= 4;
+          const atBottom =
+            scrollArea.scrollTop + scrollArea.clientHeight >= scrollArea.scrollHeight - 12;
+
+          if (atTop && e.deltaY < 0) {
+            bottomOverscroll = 0;
+            topOverscroll += Math.abs(e.deltaY);
+            if (topOverscroll >= 140) {
+              clearAccum();
+              cooldownUntil = now + 1500;
+              requestPrevSegment();
+            }
+          } else if (atBottom && e.deltaY > 0) {
+            topOverscroll = 0;
+            bottomOverscroll += e.deltaY;
+            if (bottomOverscroll >= 140) {
+              clearAccum();
+              cooldownUntil = now + 1500;
+              // If currently typing, finish current stream first; otherwise fetch next page
+              if (activeStream) {
+                activeStream.finish();
+              } else {
+                pendingDirection = 'next';
+                stopAutoSeek();
+                autoSeek = { direction: 'next', steps: 0, maxSteps: 15, lastSig: '', timer: null };
+                setEdgeHint('bottom', '✦ 正在生成下文…');
+                showLoading(true);
+                adapter.next();
+              }
+            }
+          } else {
+            clearAccum();
+          }
+        },
+        { passive: true }
+      );
     }
 
     function toggleMaskChapters() {
@@ -693,20 +820,32 @@ export async function executeWithRetry(fn, opts = {}) {
         pill.textContent = isMaskChapters ? 'ON' : 'OFF';
         pill.classList.toggle('cx-off', !isMaskChapters);
       }
-      renderChapterList();
+      if (usesNativeSidebar && typeof adapter.setNativeChapterMask === 'function') {
+        adapter.setNativeChapterMask(isMaskChapters);
+      } else {
+        renderChapterList();
+      }
       updateFooterStatus();
+    }
+
+    function syncNativeSidebarVisibility() {
+      if (usesNativeSidebar && typeof adapter.setNativeChapterVisible === 'function') {
+        adapter.setNativeChapterVisible(!isHidden && !isBossOpen);
+      }
     }
 
     function toggleBossOverlay() {
       isBossOpen = !isBossOpen;
       const overlay = document.getElementById('cx-boss-overlay');
       if (overlay) overlay.classList.toggle('cx-open', isBossOpen);
+      syncNativeSidebarVisibility();
     }
 
     function toggleMaskVisibility() {
       isHidden = !isHidden;
       document.documentElement.classList.toggle('cx-mask-hidden', isHidden);
       applyTitleAndFavicon();
+      syncNativeSidebarVisibility();
     }
 
     function buildShell() {
@@ -732,6 +871,7 @@ export async function executeWithRetry(fn, opts = {}) {
       newBtn.innerHTML = '<span>+ 新建对话</span><span class="cx-kbd">⌘K</span>';
       newBtn.addEventListener('click', () => {
         if (activeStream) activeStream.cancel();
+        stopAutoSeek();
         savedPages = [];
         persistSavedPages();
         const feed = document.getElementById('cx-chat-feed');
@@ -800,10 +940,24 @@ export async function executeWithRetry(fn, opts = {}) {
       scrollArea.id = 'cx-chat-scroll';
       scrollArea.className = 'cx-chat-scroll';
 
+      const topHint = document.createElement('div');
+      topHint.id = 'cx-edge-top';
+      topHint.className = 'cx-edge-hint cx-edge-top';
+      topHint.textContent = '↑ 顶部继续上滚加载上一段';
+      topHint.addEventListener('click', requestPrevSegment);
+
       const feed = document.createElement('div');
       feed.id = 'cx-chat-feed';
       feed.className = 'cx-chat-feed';
-      scrollArea.appendChild(feed);
+
+      const bottomHint = document.createElement('div');
+      bottomHint.id = 'cx-edge-bottom';
+      bottomHint.className = 'cx-edge-hint cx-edge-bottom';
+      bottomHint.textContent = '↓ 底部继续下滚自动生成下文';
+      bottomHint.addEventListener('click', () => requestNextSegment());
+
+      scrollArea.append(topHint, feed, bottomHint);
+      bindEdgeAutoLoad(scrollArea);
 
       // Composer
       const composerWrap = document.createElement('div');
@@ -996,7 +1150,23 @@ export async function executeWithRetry(fn, opts = {}) {
         savedPages = pagesByChapter[activeChapterKey] || [];
       }
 
-      renderChapterList();
+      // Prefer native chapter sidebar docking when the adapter supports it (e.g. isTrusted-guarded SPAs)
+      if (typeof adapter.mountNativeChapterSidebar === 'function') {
+        usesNativeSidebar = Boolean(
+          adapter.mountNativeChapterSidebar({
+            slotEl: document.getElementById('cx-history-list'),
+            isMasked: isMaskChapters,
+            getDisguisedTitle: createDisguisedTitle,
+            onChapterWillChange: (title, idx, isCurrent) => {
+              handleChapterSelected(title, idx, isCurrent, false);
+            }
+          })
+        );
+      }
+
+      if (!usesNativeSidebar) {
+        renderChapterList();
+      }
       updateFooterStatus();
 
       if (savedPages.length > 0) {

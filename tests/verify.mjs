@@ -57,8 +57,8 @@ assert.equal(registry.listAdapters().length, 1);
 const matched = registry.resolveAdapter('https://weread.qq.com/web/reader/abc123kdef456');
 assert.equal(matched?.id, 'weread');
 assert.equal(matched.getBookId(), 'weread:abc123');
-assert.equal(typeof matched.getChapters, 'function');
-assert.equal(typeof matched.selectChapter, 'function');
+assert.equal(typeof matched.mountNativeChapterSidebar, 'function');
+assert.equal(typeof matched.setNativeChapterMask, 'function');
 
 const unmatched = registry.resolveAdapter('https://weread.qq.com/web/shelf');
 assert.equal(unmatched, null);

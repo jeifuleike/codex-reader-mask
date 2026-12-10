@@ -480,6 +480,28 @@ html.cx-mask-hidden #cx-app {
   gap: 8px;
 }
 
+.cx-edge-hint {
+  width: 100%;
+  max-width: var(--cx-chat-width);
+  margin: 0 auto;
+  text-align: center;
+  font-size: 12px;
+  color: var(--cx-text-muted);
+  opacity: 0.55;
+  padding: 6px 0 14px;
+  user-select: none;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.cx-edge-hint:hover {
+  opacity: 0.9;
+}
+
+.cx-edge-bottom {
+  padding: 20px 0 6px;
+}
+
 /* Bottom floating composer */
 .cx-composer-wrap {
   position: absolute;

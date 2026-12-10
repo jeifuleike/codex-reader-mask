@@ -17,6 +17,9 @@
    * - getCurrentChapter?(): string        Optional: current chapter title
    * - getChapters?(): Promise<Array<{ index: number, title: string, active?: boolean }>>
    * - selectChapter?(index: number): void Optional: navigate underlying site to chapter by index
+   * - mountNativeChapterSidebar?(opts): boolean  Optional: dock site's native chapter list into UI slotEl
+   * - setNativeChapterMask?(masked: boolean): void
+   * - setNativeChapterVisible?(visible: boolean): void
    * - requestSnapshot?(): void            Optional: re-emit current content
    * - getTheme?(): 'light' | 'dark'       Optional: detect underlying site theme
    * - observeTheme?(cb): void             Optional: notify cb('light'|'dark') on theme changes
