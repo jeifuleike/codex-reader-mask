@@ -6,3 +6,8 @@ Thumbs.db
 *.zip
 node_modules/
 dist/
+.output/
+.wxt/
+deploy/openhands/.env
+deploy/openhands/data/
+deploy/openhands/workspace/

@@ -1,0 +1,82 @@
+export type AdapterMode = 'reader' | 'search' | 'feed';
+export type ThemeMode = 'light' | 'dark';
+export type PageDirection = 'prev' | 'next';
+
+export interface MediaItem {
+  src: string;
+  alt?: string;
+}
+
+export interface TextBlock {
+  type: 'h' | 'p';
+  text: string;
+}
+
+export interface CardBlock {
+  type: 'card';
+  title: string;
+  meta?: string;
+  summary?: string;
+  href?: string;
+  media?: MediaItem[];
+  onClick?: () => void;
+}
+
+export type ContentBlock = TextBlock | CardBlock;
+
+export interface ChapterItem {
+  index: number;
+  title: string;
+  active?: boolean;
+  synthetic?: boolean;
+}
+
+export interface NativeSidebarOptions {
+  slotEl: HTMLElement | null;
+  isMasked: boolean;
+  getDisguisedTitle: (index: number) => string;
+  onChapterWillChange: (title: string, index: number, isCurrent: boolean) => void;
+}
+
+export interface AdapterStartHelpers {
+  clearFeed?: () => void;
+}
+
+export interface SourceAdapter {
+  id: string;
+  name: string;
+  mode?: AdapterMode;
+  disablePersistence?: boolean;
+  match(url: URL): boolean;
+  start(emitBlocks: (blocks: ContentBlock[]) => void, helpers?: AdapterStartHelpers): void;
+  next(): void;
+  prev(): void;
+  onQuery?(keyword: string): void;
+  getBookId?(): string;
+  getCurrentChapter?(): string;
+  getPageInfo?(): string;
+  getChapters?(): Promise<ChapterItem[]> | ChapterItem[];
+  selectChapter?(index: number): void;
+  mountNativeChapterSidebar?(opts: NativeSidebarOptions): boolean;
+  setNativeChapterMask?(masked: boolean): void;
+  setNativeChapterVisible?(visible: boolean): void;
+  requestSnapshot?(): void;
+  getTheme?(): ThemeMode;
+  observeTheme?(onChange: (theme: ThemeMode) => void): void;
+}
+
+export interface PageRecord {
+  pageNum: number;
+  pageLabel: string;
+  sig: string;
+  chapter: string;
+  blocks: ContentBlock[];
+  userPrompt: string;
+  animate: boolean;
+}
+
+export interface ReaderSettings {
+  maskChapters: boolean;
+  enabled: boolean;
+  typewriterCharsPerFrame: number;
+}

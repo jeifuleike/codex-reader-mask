@@ -1,0 +1,22 @@
+{
+  "extends": "./.wxt/tsconfig.json",
+  "compilerOptions": {
+    "strict": true,
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact",
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["chrome", "vitest/globals"]
+  },
+  "include": [
+    ".wxt/wxt.d.ts",
+    ".wxt/types/**/*.d.ts",
+    "entrypoints/**/*",
+    "src/**/*",
+    "tests/**/*.ts",
+    "tests/**/*.tsx",
+    "wxt.config.ts",
+    "vitest.config.ts"
+  ],
+  "exclude": [".output", "node_modules", "dist"]
+}

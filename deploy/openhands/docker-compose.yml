@@ -1,0 +1,23 @@
+services:
+  openhands:
+    image: ${OPENHANDS_IMAGE:-docker.openhands.dev/openhands/openhands:latest}
+    container_name: openhands-app
+    restart: unless-stopped
+    pull_policy: always
+    environment:
+      - LOG_ALL_EVENTS=true
+      - AGENT_SERVER_IMAGE_REPOSITORY=${AGENT_SERVER_IMAGE_REPOSITORY:-ghcr.io/openhands/agent-server}
+      - SANDBOX_USER_ID=${SANDBOX_USER_ID:-1000}
+      - WORKSPACE_MOUNT_PATH=/opt/workspace_base
+    # 安全默认：仅监听云服务器本机回环端口，严禁直接对公网 0.0.0.0 裸露控制台
+    # 访问方式：通过 SSH 端口转发 (ssh -L 3000:127.0.0.1:3000 user@你的服务器IP) 或 Tailscale / 带鉴权的 HTTPS 反向代理
+    ports:
+      - "127.0.0.1:${OPENHANDS_PORT:-3000}:3000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data/openhands-state:/.openhands
+      - ./workspace:/opt/workspace_base
+    stdin_open: true
+    tty: true

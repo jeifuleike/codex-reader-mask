@@ -1,0 +1,58 @@
+name: Auto Merge
+
+on:
+  workflow_run:
+    workflows: ["CI", "AI Review"]
+    types: [completed]
+  pull_request:
+    branches: [main]
+    types: [labeled, unlabeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  checks: read
+
+concurrency:
+  group: auto-merge-${{ github.event.workflow_run.head_sha || github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    name: auto-merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: >-
+      (
+        github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.conclusion == 'success'
+      ) || (
+        github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.actor == github.repository_owner &&
+        (
+          github.event.label.name == 'human-approved' ||
+          github.event.label.name == 'needs-human' ||
+          github.event.label.name == 'do-not-merge'
+        )
+      )
+    steps:
+      - name: Checkout trusted main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Evaluate gates and auto-merge if eligible
+        env:
+          GITHUB_TOKEN: ${{ secrets.AI_BOT_TOKEN || secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node .github/scripts/auto-merge.mjs

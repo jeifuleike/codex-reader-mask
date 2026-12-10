@@ -1,0 +1,19 @@
+/* Anti-FOUC veil & host scroll controls (injected at document_start) */
+
+html:not(.cx-app-open):not(.cx-mask-hidden)::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2147482999;
+  background: var(--cx-bg-main);
+  pointer-events: none;
+}
+
+html.cx-lock-scroll:not(.cx-mask-hidden),
+html.cx-lock-scroll:not(.cx-mask-hidden) body {
+  overflow: hidden !important;
+}
+
+html.cx-mask-hidden #cx-app {
+  display: none !important;
+}

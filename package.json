@@ -1,0 +1,31 @@
+{
+  "name": "codex-reader-mask",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "description": "将网页阅读器、搜书页与论坛信息流伪装为 Codex / ChatGPT 单栏流式对话界面的 Chrome MV3 扩展。",
+  "scripts": {
+    "dev": "wxt",
+    "build": "wxt build",
+    "zip": "wxt zip",
+    "postinstall": "wxt prepare",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "test:automation": "node tests/automation.test.mjs",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run test:automation && pnpm run build"
+  },
+  "dependencies": {
+    "preact": "^10.25.4"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.4",
+    "@preact/preset-vite": "^2.9.3",
+    "@types/chrome": "^0.0.305",
+    "happy-dom": "^16.8.1",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5",
+    "wxt": "^0.19.28"
+  }
+}

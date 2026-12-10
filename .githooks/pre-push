@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+
+echo "[pre-push] Running full verification suite (pnpm run check)..."
+
+if ! command -v pnpm >/dev/null 2>&1; then
+  echo "[pre-push] Error: pnpm is required to run verification checks." >&2
+  exit 1
+fi
+
+pnpm run check
+
+echo "[pre-push] All checks passed."

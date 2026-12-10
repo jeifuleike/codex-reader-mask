@@ -1,0 +1,124 @@
+/* Bottom floating composer & action pills */
+
+.cx-composer-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 28px 24px 14px;
+  background: linear-gradient(to top, var(--cx-bg-main) 76%, transparent);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.cx-composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.cx-action-pill {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--cx-border);
+  background: var(--cx-bg-surface);
+  color: var(--cx-text-muted);
+  font-family: var(--cx-font-sans);
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.cx-action-pill:hover {
+  background: var(--cx-bg-active);
+  color: var(--cx-text);
+}
+
+.cx-action-pill:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.cx-composer {
+  width: 100%;
+  max-width: 760px;
+  background: var(--cx-bg-surface);
+  border: 1px solid var(--cx-border);
+  border-radius: 22px;
+  padding: 10px 12px 10px 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-shadow: var(--cx-shadow);
+  pointer-events: auto;
+}
+
+.cx-composer-plus {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid var(--cx-border);
+  background: transparent;
+  color: var(--cx-text-muted);
+  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+#cx-composer-input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--cx-text);
+  font-family: var(--cx-font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  resize: none;
+  height: 24px;
+  max-height: 80px;
+  padding: 0;
+  margin: 0;
+}
+
+#cx-composer-input::placeholder {
+  color: var(--cx-text-muted);
+}
+
+.cx-send-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: var(--cx-text);
+  color: var(--cx-bg-main);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cx-send-btn:hover {
+  opacity: 0.85;
+}
+
+.cx-composer-hint {
+  font-size: 11px;
+  color: var(--cx-text-muted);
+  opacity: 0.65;
+}
