@@ -103,6 +103,7 @@ export async function executeWithRetry(fn, opts = {}) {
     let loadingTimeout = null;
     let activeStream = null;
     let chaptersLoaded = false;
+    let switchingGuard = null;
 
     // Persisted reading state per chapter: { [chapterKey]: PageRecord[] }
     let pagesByChapter = loadAllChapterPages();
@@ -445,6 +446,9 @@ export async function executeWithRetry(fn, opts = {}) {
             return;
           }
 
+          const prevChapterNorm = normalizeTitle(currentChapterTitle);
+          const prevLastSig = savedPages.length > 0 ? savedPages[savedPages.length - 1].sig : '';
+
           chapters = chapters.map((item) => ({
             ...item,
             active: item.index === ch.index
@@ -460,6 +464,12 @@ export async function executeWithRetry(fn, opts = {}) {
           activeChapterKey = normalizeTitle(ch.title) || '__default__';
           savedPages = pagesByChapter[activeChapterKey] || [];
           pendingDirection = 'next';
+          switchingGuard = {
+            fromChapter: prevChapterNorm,
+            toChapter: activeChapterKey,
+            fromSig: prevLastSig,
+            until: Date.now() + 4500
+          };
 
           if (savedPages.length > 0) {
             // Instant render from local cache without re-loading or re-animating
@@ -545,6 +555,22 @@ export async function executeWithRetry(fn, opts = {}) {
       if (!feed || !blocks || blocks.length === 0) return;
 
       const sig = blocks.map((b) => b.text).join('\n').slice(0, 300);
+
+      // Ignore stale redraws from the previous chapter while a chapter switch is in flight
+      if (switchingGuard) {
+        const now = Date.now();
+        const detectedNorm = normalizeTitle(
+          (typeof adapter.getCurrentChapter === 'function' && adapter.getCurrentChapter()) || ''
+        );
+        const stillOnOldChapter =
+          (switchingGuard.fromChapter && detectedNorm === switchingGuard.fromChapter) ||
+          (switchingGuard.fromSig && sig === switchingGuard.fromSig);
+        if (now < switchingGuard.until && stillOnOldChapter) {
+          return;
+        }
+        switchingGuard = null;
+      }
+
       hideLoading();
       refreshCurrentChapter(blocks);
       maybeLoadChapters();

@@ -84,24 +84,19 @@
         return items[index] || null;
       };
 
-      const simulateMouseClick = (el) => {
+      const triggerClick = (el) => {
+        const beforeTitle = this.getCurrentChapter();
         window.dispatchEvent(new Event('__cx_clear_canvas_cache__'));
         el.scrollIntoView({ block: 'center' });
-        const rect = el.getBoundingClientRect();
-        const opts = {
-          bubbles: true,
-          cancelable: true,
-          view: window,
-          button: 0,
-          buttons: 1,
-          clientX: Math.round(rect.left + Math.min(24, rect.width / 2)),
-          clientY: Math.round(rect.top + rect.height / 2)
-        };
-        el.dispatchEvent(new PointerEvent('pointerdown', opts));
-        el.dispatchEvent(new MouseEvent('mousedown', opts));
-        el.dispatchEvent(new PointerEvent('pointerup', opts));
-        el.dispatchEvent(new MouseEvent('mouseup', opts));
-        el.dispatchEvent(new MouseEvent('click', opts));
+        el.click();
+
+        // Fallback: if WeRead didn't react within 400ms, click the inner container once
+        setTimeout(() => {
+          if (this.getCurrentChapter() === beforeTitle) {
+            const inner = el.querySelector('.readerCatalog_list_item_inner');
+            if (inner) inner.click();
+          }
+        }, 400);
         return true;
       };
 
@@ -109,7 +104,7 @@
       if (!target) return false;
 
       if (target.getBoundingClientRect().height > 0) {
-        return simulateMouseClick(target);
+        return triggerClick(target);
       }
 
       if (!clickCatalogButton()) return false;
@@ -120,13 +115,13 @@
         const el = getTarget();
         if (el && el.getBoundingClientRect().height > 0) {
           clearInterval(timer);
-          simulateMouseClick(el);
+          triggerClick(el);
           return;
         }
-        if (attempts >= 15) {
+        if (attempts >= 20) {
           clearInterval(timer);
         }
-      }, 80);
+      }, 100);
 
       return true;
     },
