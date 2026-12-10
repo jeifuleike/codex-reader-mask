@@ -38,7 +38,12 @@ for (const file of jsFiles) {
 
 // 3. Unit-test adapter-registry + weread adapter matching in a sandboxed VM
 const sandbox = {
-  window: { location: { href: 'https://weread.qq.com/web/reader/abc123' } },
+  window: {
+    location: {
+      href: 'https://weread.qq.com/web/reader/abc123kdef456',
+      pathname: '/web/reader/abc123kdef456'
+    }
+  },
   URL
 };
 vm.createContext(sandbox);
@@ -49,8 +54,11 @@ const registry = sandbox.window.__CX_REGISTRY__;
 assert.ok(registry, '__CX_REGISTRY__ should be initialized');
 assert.equal(registry.listAdapters().length, 1);
 
-const matched = registry.resolveAdapter('https://weread.qq.com/web/reader/abc123');
+const matched = registry.resolveAdapter('https://weread.qq.com/web/reader/abc123kdef456');
 assert.equal(matched?.id, 'weread');
+assert.equal(matched.getBookId(), 'weread:abc123');
+assert.equal(typeof matched.getChapters, 'function');
+assert.equal(typeof matched.selectChapter, 'function');
 
 const unmatched = registry.resolveAdapter('https://weread.qq.com/web/shelf');
 assert.equal(unmatched, null);

@@ -191,6 +191,42 @@ html.cx-mask-hidden #cx-app {
   background: var(--cx-bg-hover);
 }
 
+.cx-mask-toggle-btn {
+  width: 100%;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--cx-border);
+  background: transparent;
+  color: var(--cx-text-muted);
+  font-size: 12px;
+  font-family: var(--cx-font-sans);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.cx-mask-toggle-btn:hover {
+  background: var(--cx-bg-hover);
+  color: var(--cx-text);
+}
+
+.cx-mask-pill {
+  font-family: var(--cx-font-mono);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--cx-badge-bg);
+  color: var(--cx-badge-text);
+}
+
+.cx-mask-pill.cx-off {
+  background: var(--cx-bg-hover);
+  color: var(--cx-text-muted);
+}
+
 .cx-history-list {
   flex: 1;
   overflow-y: auto;

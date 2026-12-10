@@ -12,50 +12,19 @@
       '</svg>'
     );
 
-  const HISTORY_GROUPS = [
-    {
-      label: '今天',
-      items: [
-        {
-          title: '高并发重试幂等与退避策略',
-          prompt: '请结合当前上下文，把这段架构演进与核心脉络整理成连贯说明，保留完整细节。'
-        },
-        {
-          title: 'Redis 热点 Key 击穿排查',
-          prompt: '大促压测时发现单分片 Redis CPU 飙升至 95%，请结合背景详细展开分析。'
-        },
-        {
-          title: 'Go goroutine 泄漏 pprof 定位',
-          prompt: '服务运行 12 小时后 goroutine 数量持续上涨，请逐步拆解排查过程与上下文。'
-        }
-      ]
-    },
-    {
-      label: '昨天',
-      items: [
-        {
-          title: 'Kafka 消费组 Rebalance 抖动',
-          prompt: '线上消费组频繁触发 Rebalance 导致重复消费，请系统梳理完整经过与分析。'
-        },
-        {
-          title: 'PostgreSQL 慢查询索引重构',
-          prompt: '多条件筛选分页 SQL 走了全表扫描，请详细展开重构思路与边界分析。'
-        }
-      ]
-    },
-    {
-      label: '近 7 天',
-      items: [
-        {
-          title: 'K8s Pod OOMKilled 内存画像',
-          prompt: '容器内存未到 limit 却偶发 OOMKilled，请完整梳理现象与底层成因。'
-        },
-        {
-          title: 'gRPC 超时级联雪崩治理',
-          prompt: '上游网关超时 3s 但下游链式调用累计超过 5s，请继续展开治理细节。'
-        }
-      ]
-    }
+  const FAKE_CHAPTER_TITLES = [
+    '高并发重试幂等与退避策略',
+    'Redis 热点 Key 击穿排查',
+    'Go goroutine 泄漏 pprof 定位',
+    'Kafka 消费组 Rebalance 抖动',
+    'PostgreSQL 慢查询索引重构',
+    'K8s Pod OOMKilled 内存画像',
+    'gRPC 超时级联雪崩治理',
+    '分布式锁续期与时钟漂移',
+    'MySQL MVCC 幻读边界排查',
+    'Netty 堆外内存泄漏追踪',
+    'Elasticsearch 分片倾斜治理',
+    'Sidecar 代理尾延迟优化'
   ];
 
   const FOLLOWUP_PROMPTS = [
@@ -64,6 +33,9 @@
     '这一段后续是怎么演进的？继续补充完整。',
     '继续生成下文内容。'
   ];
+
+  const INITIAL_PROMPT =
+    '请结合当前上下文，把这段架构演进与核心脉络整理成连贯说明，保留完整细节。';
 
   const BOSS_CODE = `// 带指数退避 + Full Jitter + 熔断预算的高并发重试执行器
 export async function executeWithRetry(fn, opts = {}) {
@@ -106,17 +78,85 @@ export async function executeWithRetry(fn, opts = {}) {
   throw lastError;
 }`;
 
+  const MASK_PREF_KEY = 'cx_reader_mask_chapters_v1';
+  const MAX_SAVED_PAGES = 30;
+
+  function createDisguisedTitle(index) {
+    const base = FAKE_CHAPTER_TITLES[index % FAKE_CHAPTER_TITLES.length];
+    const round = Math.floor(index / FAKE_CHAPTER_TITLES.length);
+    return round === 0 ? base : `${base} #${round + 1}`;
+  }
+
   function createChatUI(adapter) {
+    const bookId =
+      typeof adapter.getBookId === 'function' ? adapter.getBookId() : `${adapter.id}:default`;
+    const storageKey = `cx_reader_pages_v1:${bookId}`;
+
     let isHidden = false;
     let isBossOpen = false;
+    let isMaskChapters = loadMaskPref();
     let originalTitle = document.title || 'Reader';
     let originalFavicons = [];
-    let activePrompt = HISTORY_GROUPS[0].items[0].prompt;
     let pendingUserPrompt = null;
-    let turnIndex = 0;
-    let lastRenderedSig = '';
+    let pendingDirection = 'next';
     let loadingEl = null;
     let activeStream = null;
+    let chaptersLoaded = false;
+
+    // Persisted reading state: ordered top-to-bottom by pageNum
+    let savedPages = loadSavedPages();
+    let chapters = [];
+    let currentChapterTitle = '';
+
+    function loadMaskPref() {
+      try {
+        const val = localStorage.getItem(MASK_PREF_KEY);
+        return val === null ? true : val === '1';
+      } catch (_) {
+        return true;
+      }
+    }
+
+    function saveMaskPref(val) {
+      try {
+        localStorage.setItem(MASK_PREF_KEY, val ? '1' : '0');
+      } catch (_) {
+        // Ignore storage quota / private mode errors
+      }
+    }
+
+    function loadSavedPages() {
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return parsed
+          .filter((p) => p && typeof p.sig === 'string' && Array.isArray(p.blocks))
+          .sort((a, b) => a.pageNum - b.pageNum);
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function persistSavedPages() {
+      try {
+        if (savedPages.length > MAX_SAVED_PAGES) {
+          savedPages = savedPages.slice(savedPages.length - MAX_SAVED_PAGES);
+        }
+        localStorage.setItem(storageKey, JSON.stringify(savedPages));
+      } catch (_) {
+        // Ignore quota errors
+      }
+      updateFooterStatus();
+    }
+
+    function updateFooterStatus() {
+      const status = document.getElementById('cx-footer-page');
+      if (!status) return;
+      const count = savedPages.length;
+      status.textContent = isMaskChapters ? `ctx ${count}p` : `已读 ${count} 页`;
+    }
 
     function captureOriginalFavicons() {
       const links = Array.from(document.querySelectorAll('link[rel*="icon"]'));
@@ -262,41 +302,29 @@ export async function executeWithRetry(fn, opts = {}) {
       rafId = requestAnimationFrame(tick);
     }
 
-    function appendBlocks(blocks) {
-      const feed = document.getElementById('cx-chat-feed');
-      if (!feed || !blocks || blocks.length === 0) return;
-
-      const sig = blocks.map((b) => b.text).join('\n').slice(0, 300);
-      if (sig === lastRenderedSig) return;
-      lastRenderedSig = sig;
-
-      hideLoading();
-
+    function createTurnElement(pageRecord, animate) {
       const turn = document.createElement('div');
       turn.className = 'cx-turn';
+      turn.dataset.sig = pageRecord.sig;
+      turn.dataset.pageNum = String(pageRecord.pageNum);
 
-      const shouldShowUserBubble = turnIndex === 0 || Boolean(pendingUserPrompt) || turnIndex % 2 === 0;
-      if (shouldShowUserBubble) {
+      if (pageRecord.userPrompt) {
         const userWrap = document.createElement('div');
         userWrap.className = 'cx-user-bubble-wrap';
         const bubble = document.createElement('div');
         bubble.className = 'cx-user-bubble';
-        bubble.textContent =
-          turnIndex === 0
-            ? pendingUserPrompt || activePrompt
-            : pendingUserPrompt || FOLLOWUP_PROMPTS[(turnIndex - 1) % FOLLOWUP_PROMPTS.length];
+        bubble.textContent = pageRecord.userPrompt;
         userWrap.appendChild(bubble);
         turn.appendChild(userWrap);
       }
-      pendingUserPrompt = null;
 
       const assistant = document.createElement('div');
       assistant.className = 'cx-assistant-row';
 
-      if (shouldShowUserBubble) {
+      if (pageRecord.userPrompt) {
         const meta = document.createElement('div');
         meta.className = 'cx-assistant-meta';
-        const seconds = 2 + (turnIndex % 4);
+        const seconds = 2 + (Math.abs(pageRecord.pageNum) % 4);
         meta.innerHTML =
           '<span class="cx-brand-icon">&gt;_</span>' +
           `<span class="cx-thought-bar"><span class="cx-thought-icon">✦</span><span>Thought for ${seconds}s</span></span>`;
@@ -307,14 +335,204 @@ export async function executeWithRetry(fn, opts = {}) {
       content.className = 'cx-assistant-content';
       assistant.appendChild(content);
       turn.appendChild(assistant);
-      feed.appendChild(turn);
 
-      turnIndex += 1;
-      if (turnIndex > 1) {
-        turn.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (animate) {
+        streamBlocks(content, pageRecord.blocks);
+      } else {
+        pageRecord.blocks.forEach((b) => {
+          const el = document.createElement(b.type === 'h' ? 'h3' : 'p');
+          el.textContent = b.text;
+          content.appendChild(el);
+        });
       }
 
-      streamBlocks(content, blocks);
+      return turn;
+    }
+
+    function renderChapterList() {
+      const list = document.getElementById('cx-history-list');
+      if (!list) return;
+      list.innerHTML = '';
+
+      const groupTitle = document.createElement('div');
+      groupTitle.className = 'cx-history-group';
+      groupTitle.textContent = isMaskChapters ? '最近排查会话' : '章节目录';
+      list.appendChild(groupTitle);
+
+      // Build display list: real chapters if available, otherwise current chapter / fallback
+      const displayChapters =
+        chapters.length > 0
+          ? chapters
+          : [
+              {
+                index: 0,
+                title: currentChapterTitle || '当前阅读章节',
+                active: true,
+                synthetic: true
+              }
+            ];
+
+      let activeBtn = null;
+      displayChapters.forEach((ch, idx) => {
+        const isCurrent =
+          Boolean(ch.active) ||
+          (currentChapterTitle && ch.title === currentChapterTitle);
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cx-history-item' + (isCurrent ? ' cx-active' : '');
+        const label = isMaskChapters ? createDisguisedTitle(idx) : ch.title;
+        btn.textContent = label;
+        btn.title = label;
+
+        btn.addEventListener('click', () => {
+          if (ch.synthetic || typeof adapter.selectChapter !== 'function') return;
+          chapters = chapters.map((item) => ({
+            ...item,
+            active: item.index === ch.index
+          }));
+          currentChapterTitle = ch.title;
+          renderChapterList();
+
+          // Switch chapter: reset current feed & saved pages for clean top-to-bottom reading
+          if (activeStream) activeStream.cancel();
+          savedPages = [];
+          persistSavedPages();
+          const feed = document.getElementById('cx-chat-feed');
+          if (feed) feed.innerHTML = '';
+          pendingDirection = 'next';
+          showLoading();
+          adapter.selectChapter(ch.index);
+        });
+
+        list.appendChild(btn);
+        if (isCurrent) activeBtn = btn;
+      });
+
+      if (activeBtn) {
+        activeBtn.scrollIntoView({ block: 'nearest' });
+      }
+    }
+
+    function refreshCurrentChapter(blocks) {
+      const detected =
+        (typeof adapter.getCurrentChapter === 'function' && adapter.getCurrentChapter()) ||
+        (blocks && blocks.find((b) => b.type === 'h')?.text) ||
+        '';
+
+      if (detected && detected !== currentChapterTitle) {
+        currentChapterTitle = detected;
+        if (chapters.length > 0) {
+          chapters = chapters.map((ch) => ({
+            ...ch,
+            active: ch.title === currentChapterTitle
+          }));
+        }
+        renderChapterList();
+      }
+    }
+
+    function maybeLoadChapters() {
+      if (chaptersLoaded || typeof adapter.getChapters !== 'function') return;
+      chaptersLoaded = true;
+      Promise.resolve(adapter.getChapters())
+        .then((list) => {
+          if (Array.isArray(list) && list.length > 0) {
+            chapters = list;
+            const active = chapters.find((c) => c.active);
+            if (active) currentChapterTitle = active.title;
+            renderChapterList();
+          }
+        })
+        .catch(() => {
+          chaptersLoaded = false;
+        });
+    }
+
+    function appendBlocks(blocks) {
+      const feed = document.getElementById('cx-chat-feed');
+      if (!feed || !blocks || blocks.length === 0) return;
+
+      const sig = blocks.map((b) => b.text).join('\n').slice(0, 300);
+      hideLoading();
+      refreshCurrentChapter(blocks);
+      maybeLoadChapters();
+
+      // If this exact page is already in local history, scroll to it without duplicating
+      const existingIdx = savedPages.findIndex((p) => p.sig === sig);
+      if (existingIdx !== -1) {
+        const existingEl = feed.querySelector(`.cx-turn[data-sig="${CSS.escape(sig)}"]`);
+        if (existingEl) {
+          existingEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        pendingDirection = 'next';
+        pendingUserPrompt = null;
+        return;
+      }
+
+      const direction = pendingDirection;
+      pendingDirection = 'next';
+
+      let pageNum = 1;
+      if (savedPages.length > 0) {
+        pageNum =
+          direction === 'prev'
+            ? savedPages[0].pageNum - 1
+            : savedPages[savedPages.length - 1].pageNum + 1;
+      }
+
+      const isFirst = savedPages.length === 0;
+      const shouldShowBubble =
+        isFirst || Boolean(pendingUserPrompt) || Math.abs(pageNum) % 2 === 1;
+      const userPrompt = shouldShowBubble
+        ? pendingUserPrompt ||
+          (isFirst
+            ? INITIAL_PROMPT
+            : FOLLOWUP_PROMPTS[Math.abs(pageNum) % FOLLOWUP_PROMPTS.length])
+        : '';
+      pendingUserPrompt = null;
+
+      const record = {
+        pageNum,
+        sig,
+        chapter: currentChapterTitle,
+        blocks,
+        userPrompt
+      };
+
+      if (direction === 'prev') {
+        savedPages.unshift(record);
+        const turnEl = createTurnElement(record, false);
+        feed.prepend(turnEl);
+        turnEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        savedPages.push(record);
+        const turnEl = createTurnElement(record, true);
+        feed.appendChild(turnEl);
+        if (savedPages.length > 1) {
+          turnEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+
+      persistSavedPages();
+    }
+
+    function restoreSavedPagesToFeed() {
+      const feed = document.getElementById('cx-chat-feed');
+      if (!feed || savedPages.length === 0) return;
+
+      hideLoading();
+      savedPages.forEach((record) => {
+        if (record.chapter) currentChapterTitle = record.chapter;
+        feed.appendChild(createTurnElement(record, false));
+      });
+      updateFooterStatus();
+
+      // Scroll to the latest saved page so user continues right where they left off
+      const lastTurn = feed.lastElementChild;
+      if (lastTurn) {
+        setTimeout(() => lastTurn.scrollIntoView({ block: 'start' }), 50);
+      }
     }
 
     function requestNextSegment(customPrompt) {
@@ -336,8 +554,27 @@ export async function executeWithRetry(fn, opts = {}) {
       }
 
       if (customPrompt) pendingUserPrompt = customPrompt;
+      pendingDirection = 'next';
       showLoading();
       adapter.next();
+    }
+
+    function requestPrevSegment() {
+      if (activeStream) activeStream.finish();
+      pendingDirection = 'prev';
+      adapter.prev();
+    }
+
+    function toggleMaskChapters() {
+      isMaskChapters = !isMaskChapters;
+      saveMaskPref(isMaskChapters);
+      const pill = document.getElementById('cx-mask-pill');
+      if (pill) {
+        pill.textContent = isMaskChapters ? 'ON' : 'OFF';
+        pill.classList.toggle('cx-off', !isMaskChapters);
+      }
+      renderChapterList();
+      updateFooterStatus();
     }
 
     function toggleBossOverlay() {
@@ -371,46 +608,39 @@ export async function executeWithRetry(fn, opts = {}) {
       const newBtn = document.createElement('button');
       newBtn.type = 'button';
       newBtn.className = 'cx-new-chat-btn';
+      newBtn.title = '清空本地已记录的阅读页并重新开始当前页';
       newBtn.innerHTML = '<span>+ 新建对话</span><span class="cx-kbd">⌘K</span>';
       newBtn.addEventListener('click', () => {
         if (activeStream) activeStream.cancel();
+        savedPages = [];
+        persistSavedPages();
         const feed = document.getElementById('cx-chat-feed');
         if (feed) feed.innerHTML = '';
-        lastRenderedSig = '';
-        turnIndex = 0;
+        pendingDirection = 'next';
+        showLoading();
         if (typeof adapter.requestSnapshot === 'function') adapter.requestSnapshot();
       });
 
-      sideTop.append(brand, newBtn);
+      const maskBtn = document.createElement('button');
+      maskBtn.type = 'button';
+      maskBtn.className = 'cx-mask-toggle-btn';
+      maskBtn.title = '切换左侧章节列表显示真实章节名或伪装技术会话标题';
+      maskBtn.innerHTML =
+        '<span>伪装章节文本</span>' +
+        `<span id="cx-mask-pill" class="cx-mask-pill${isMaskChapters ? '' : ' cx-off'}">${isMaskChapters ? 'ON' : 'OFF'}</span>`;
+      maskBtn.addEventListener('click', toggleMaskChapters);
+
+      sideTop.append(brand, newBtn, maskBtn);
 
       const list = document.createElement('div');
+      list.id = 'cx-history-list';
       list.className = 'cx-history-list';
-      HISTORY_GROUPS.forEach((group, gIdx) => {
-        const gt = document.createElement('div');
-        gt.className = 'cx-history-group';
-        gt.textContent = group.label;
-        list.appendChild(gt);
-
-        group.items.forEach((item, iIdx) => {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'cx-history-item' + (gIdx === 0 && iIdx === 0 ? ' cx-active' : '');
-          btn.textContent = item.title;
-          btn.title = item.title;
-          btn.addEventListener('click', () => {
-            list.querySelectorAll('.cx-history-item').forEach((el) => el.classList.remove('cx-active'));
-            btn.classList.add('cx-active');
-            activePrompt = item.prompt;
-            const firstBubble = document.querySelector('#cx-chat-feed .cx-user-bubble');
-            if (firstBubble) firstBubble.textContent = activePrompt;
-          });
-          list.appendChild(btn);
-        });
-      });
 
       const footer = document.createElement('div');
       footer.className = 'cx-sidebar-footer';
-      footer.innerHTML = `<span><span class="cx-status-dot"></span>prod-arch-repo</span><span>${adapter.id}</span>`;
+      footer.innerHTML =
+        `<span><span class="cx-status-dot"></span>${adapter.id}</span>` +
+        `<span id="cx-footer-page"></span>`;
 
       sidebar.append(sideTop, list, footer);
 
@@ -466,7 +696,7 @@ export async function executeWithRetry(fn, opts = {}) {
       prevPill.type = 'button';
       prevPill.className = 'cx-action-pill';
       prevPill.textContent = '↑ 上一段';
-      prevPill.addEventListener('click', () => adapter.prev());
+      prevPill.addEventListener('click', requestPrevSegment);
 
       const nextPill = document.createElement('button');
       nextPill.id = 'cx-next-pill';
@@ -637,7 +867,14 @@ export async function executeWithRetry(fn, opts = {}) {
         adapter.observeTheme(setTheme);
       }
 
-      showLoading();
+      renderChapterList();
+      updateFooterStatus();
+
+      if (savedPages.length > 0) {
+        restoreSavedPagesToFeed();
+      } else {
+        showLoading();
+      }
     }
 
     return { mount, appendBlocks, setTheme };

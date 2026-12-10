@@ -3,7 +3,7 @@
  *
  * Steps:
  * 1. Copy this file to `src/adapters/<site>.js`.
- * 2. Implement `match`, `extractBlocks`, `next`, and `prev`.
+ * 2. Implement `match`, `extractBlocks`, `next`, and `prev` (plus optional chapter methods).
  * 3. Add the site URL pattern and `src/adapters/<site>.js` to `manifest.json`.
  */
 (() => {
@@ -33,6 +33,28 @@
       return url.hostname === 'example.com' && url.pathname.startsWith('/read/');
     },
 
+    getBookId() {
+      return 'example:' + window.location.pathname.split('/')[2];
+    },
+
+    getCurrentChapter() {
+      const h = document.querySelector('h1, .chapter-title');
+      return h ? h.textContent.trim() : '';
+    },
+
+    async getChapters() {
+      return Array.from(document.querySelectorAll('.catalog-list a')).map((a, index) => ({
+        index,
+        title: a.textContent.trim(),
+        active: a.classList.contains('active')
+      }));
+    },
+
+    selectChapter(index) {
+      const links = document.querySelectorAll('.catalog-list a');
+      if (links[index]) links[index].click();
+    },
+
     getTheme() {
       return 'dark';
     },
@@ -44,7 +66,6 @@
       };
       emit();
 
-      // Re-emit automatically if the site navigates via SPA
       const observer = new MutationObserver(emit);
       observer.observe(document.body, { childList: true, subtree: true });
     },
