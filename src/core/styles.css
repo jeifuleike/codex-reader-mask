@@ -397,6 +397,14 @@ html.cx-mask-hidden #cx-app {
   flex-direction: column;
   gap: 14px;
   animation: cxFadeIn 0.25s ease;
+  border-left: 2px solid transparent;
+  padding-left: 10px;
+  margin-left: -12px;
+  transition: border-color 0.2s ease;
+}
+
+.cx-turn.cx-turn-current {
+  border-left-color: var(--cx-accent);
 }
 
 @keyframes cxFadeIn {
@@ -455,6 +463,24 @@ html.cx-mask-hidden #cx-app {
   font-family: var(--cx-font-mono);
   font-size: 11px;
   color: var(--cx-accent);
+}
+
+.cx-page-tag {
+  font-family: var(--cx-font-mono);
+  font-size: 11px;
+  color: var(--cx-text-muted);
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--cx-bg-hover);
+  border: 1px solid var(--cx-border);
+  user-select: none;
+}
+
+.cx-turn-head-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 32px;
 }
 
 .cx-assistant-content {
@@ -666,6 +692,12 @@ html.cx-mask-hidden #cx-app {
 .cx-action-pill:hover {
   background: var(--cx-bg-active);
   color: var(--cx-text);
+}
+
+.cx-action-pill:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  pointer-events: none;
 }
 
 .cx-composer {

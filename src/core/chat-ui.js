@@ -79,7 +79,7 @@ export async function executeWithRetry(fn, opts = {}) {
 }`;
 
   const MASK_PREF_KEY = 'cx_reader_mask_chapters_v1';
-  const MAX_SAVED_PAGES = 80;
+  const MAX_SESSION_PAGES = 80;
 
   function createDisguisedTitle(index) {
     const base = FAKE_CHAPTER_TITLES[index % FAKE_CHAPTER_TITLES.length];
@@ -88,11 +88,7 @@ export async function executeWithRetry(fn, opts = {}) {
   }
 
   function createChatUI(adapter) {
-    const bookId =
-      typeof adapter.getBookId === 'function' ? adapter.getBookId() : `${adapter.id}:default`;
-    const storageKey = `cx_reader_chapters_v3:${bookId}`;
     const mode = adapter.mode || 'reader';
-    const enablePersistence = !adapter.disablePersistence && mode === 'reader';
 
     let isHidden = false;
     let isBossOpen = false;
@@ -107,8 +103,8 @@ export async function executeWithRetry(fn, opts = {}) {
     let activeStream = null;
     let chaptersLoaded = false;
     let switchingGuard = null;
-    let autoSeek = null;
-    let noContentTimer = null;
+    let paginationTx = null; // Strict lock: { direction, beforeSig, timer }
+    let lastObservedSig = '';
     let toastTimer = null;
 
     function showToast(message) {
@@ -126,40 +122,77 @@ export async function executeWithRetry(fn, opts = {}) {
       }, 2400);
     }
 
-    function clearNoContentTimer() {
-      if (noContentTimer) {
-        clearTimeout(noContentTimer);
-        noContentTimer = null;
+    function setPagingLockedUI(locked) {
+      const prevBtn = document.getElementById('cx-prev-pill');
+      const nextBtn = document.getElementById('cx-next-pill');
+      if (prevBtn) prevBtn.disabled = locked;
+      if (nextBtn) nextBtn.disabled = locked;
+    }
+
+    function finishPaginationTx() {
+      if (paginationTx && paginationTx.timer) {
+        clearTimeout(paginationTx.timer);
       }
+      paginationTx = null;
+      setPagingLockedUI(false);
     }
 
-    function armNoContentTimer(direction) {
-      clearNoContentTimer();
-      noContentTimer = setTimeout(() => {
-        noContentTimer = null;
-        stopAutoSeek();
-        hideLoading();
-        if (direction === 'prev') {
-          setEdgeHint('top', '↑ 已到最前，没有更早内容');
-          showToast('没有更早的上一段内容了');
-        } else {
-          setEdgeHint('bottom', '↓ 暂无更多新内容');
-          showToast('暂未加载到新内容，可能已到末尾或请再试一次');
+    function armPaginationTimeout(tx) {
+      if (tx.timer) clearTimeout(tx.timer);
+      tx.timer = setTimeout(() => {
+        if (paginationTx !== tx) return;
+        if (typeof adapter.requestSnapshot === 'function') {
+          adapter.requestSnapshot();
         }
-      }, 2400);
+        tx.timer = setTimeout(() => {
+          if (paginationTx !== tx) return;
+          const dir = tx.direction;
+          finishPaginationTx();
+          hideLoading();
+          if (dir === 'prev') {
+            setEdgeHint('top', '↑ 已到最前，没有更早内容');
+            showToast('没有获取到更早的新页面数据');
+          } else {
+            setEdgeHint('bottom', '↓ 暂无更多新内容');
+            showToast('暂未获取到新页面数据，可能已到末尾');
+          }
+        }, 350);
+      }, 2600);
     }
 
-    function stopAutoSeek() {
-      if (autoSeek && autoSeek.timer) clearTimeout(autoSeek.timer);
-      autoSeek = null;
+    function beginPaginationTx(direction, runFlip) {
+      // Strictly forbid starting another flip while a previous flip/seek has not finished reconciling
+      if (paginationTx) {
+        showToast('正在获取并校对数据，请稍候…');
+        return false;
+      }
+
+      pendingDirection = direction;
+      setPagingLockedUI(true);
+      setEdgeHint(
+        direction === 'prev' ? 'top' : 'bottom',
+        direction === 'prev' ? '✦ 正在获取并校对上一段…' : '✦ 正在获取并校对下文…'
+      );
+      if (direction === 'next') showLoading(false);
+
+      const tx = {
+        direction,
+        beforeSig: lastObservedSig,
+        steps: 0,
+        maxSteps: 20,
+        timer: null
+      };
+
+      paginationTx = tx;
+      armPaginationTimeout(tx);
+      runFlip();
+      return true;
     }
 
-    // Persisted reading state per chapter: { [chapterKey]: PageRecord[] }
-    let pagesByChapter = loadAllChapterPages();
+    // Pure in-memory session pages (cleared cleanly on page refresh or chapter switch)
+    let savedPages = [];
     let chapters = [];
     let currentChapterTitle = '';
-    let activeChapterKey = '__default__';
-    let savedPages = pagesByChapter[activeChapterKey] || [];
 
     function loadMaskPref() {
       try {
@@ -178,71 +211,11 @@ export async function executeWithRetry(fn, opts = {}) {
       }
     }
 
-    function loadAllChapterPages() {
-      if (!enablePersistence) return {};
-      try {
-        const raw = localStorage.getItem(storageKey);
-        if (!raw) return {};
-        const parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-        const clean = {};
-        for (const [key, list] of Object.entries(parsed)) {
-          if (Array.isArray(list)) {
-            clean[key] = list
-              .filter((p) => p && typeof p.sig === 'string' && Array.isArray(p.blocks))
-              .sort((a, b) => a.pageNum - b.pageNum);
-          }
-        }
-        return clean;
-      } catch (_) {
-        return {};
-      }
-    }
-
-    function persistSavedPages() {
-      if (!enablePersistence) {
-        updateFooterStatus();
-        return;
-      }
-      try {
-        if (savedPages.length > MAX_SAVED_PAGES) {
-          savedPages = savedPages.slice(savedPages.length - MAX_SAVED_PAGES);
-        }
-        pagesByChapter[activeChapterKey] = savedPages;
-        localStorage.setItem(storageKey, JSON.stringify(pagesByChapter));
-      } catch (_) {
-        // Ignore quota errors
+    function trimSessionPages() {
+      if (savedPages.length > MAX_SESSION_PAGES) {
+        savedPages = savedPages.slice(savedPages.length - MAX_SESSION_PAGES);
       }
       updateFooterStatus();
-    }
-
-    function switchLocalChapterBucket(chapterTitle) {
-      const nextKey = normalizeTitle(chapterTitle) || '__default__';
-      if (nextKey === activeChapterKey) return;
-      const isInitialMigration = activeChapterKey === '__default__';
-      // Migrate initial __default__ pages into the first detected chapter key
-      if (
-        isInitialMigration &&
-        savedPages.length > 0 &&
-        (!pagesByChapter[nextKey] || pagesByChapter[nextKey].length === 0)
-      ) {
-        pagesByChapter[nextKey] = savedPages;
-        delete pagesByChapter.__default__;
-      }
-      activeChapterKey = nextKey;
-      savedPages = pagesByChapter[activeChapterKey] || [];
-      persistSavedPages();
-
-      // When crossing from one real chapter into another (e.g. pagination across chapters),
-      // clear old chapter turns from the DOM so two chapters never mix in the same thread.
-      if (!isInitialMigration) {
-        if (activeStream) activeStream.cancel();
-        const feed = document.getElementById('cx-chat-feed');
-        if (feed) feed.innerHTML = '';
-        if (savedPages.length > 0) {
-          restoreSavedPagesToFeed();
-        }
-      }
     }
 
     function updateFooterStatus() {
@@ -515,6 +488,8 @@ export async function executeWithRetry(fn, opts = {}) {
       const assistant = document.createElement('div');
       assistant.className = 'cx-assistant-row';
 
+      const pageBadgeText = pageRecord.pageLabel || `P.${pageRecord.pageNum}`;
+
       if (pageRecord.userPrompt) {
         const meta = document.createElement('div');
         meta.className = 'cx-assistant-meta';
@@ -522,7 +497,19 @@ export async function executeWithRetry(fn, opts = {}) {
         meta.innerHTML =
           '<span class="cx-brand-icon">&gt;_</span>' +
           `<span class="cx-thought-bar"><span class="cx-thought-icon">✦</span><span>Thought for ${seconds}s</span></span>`;
+        const badge = document.createElement('span');
+        badge.className = 'cx-page-tag';
+        badge.textContent = pageBadgeText;
+        meta.appendChild(badge);
         assistant.appendChild(meta);
+      } else {
+        const inlineHead = document.createElement('div');
+        inlineHead.className = 'cx-turn-head-inline';
+        const badge = document.createElement('span');
+        badge.className = 'cx-page-tag';
+        badge.textContent = pageBadgeText;
+        inlineHead.appendChild(badge);
+        assistant.appendChild(inlineHead);
       }
 
       const content = document.createElement('div');
@@ -548,6 +535,17 @@ export async function executeWithRetry(fn, opts = {}) {
       return turn;
     }
 
+    function markCurrentTurn(sig) {
+      const feed = document.getElementById('cx-chat-feed');
+      if (!feed) return;
+      feed.querySelectorAll('.cx-turn.cx-turn-current').forEach((el) => {
+        el.classList.remove('cx-turn-current');
+      });
+      if (!sig) return;
+      const current = feed.querySelector(`.cx-turn[data-sig="${CSS.escape(sig)}"]`);
+      if (current) current.classList.add('cx-turn-current');
+    }
+
     function handleChapterSelected(chapterTitle, chapterIndex, isAlreadyCurrent, triggerAdapterSelect) {
       if (isAlreadyCurrent && savedPages.length > 0) {
         const scrollArea = document.getElementById('cx-chat-scroll');
@@ -568,34 +566,24 @@ export async function executeWithRetry(fn, opts = {}) {
       if (!usesNativeSidebar) renderChapterList();
 
       if (activeStream) activeStream.cancel();
-      stopAutoSeek();
-      clearNoContentTimer();
+      finishPaginationTx();
       const feed = document.getElementById('cx-chat-feed');
       if (feed) feed.innerHTML = '';
 
-      activeChapterKey = normalizeTitle(chapterTitle) || '__default__';
-      savedPages = pagesByChapter[activeChapterKey] || [];
-      // If chapter already has mid-chapter cached pages, clicking the chapter jumps underlying site
-      // to page 1, so any newly arriving uncached page should prepend at the top rather than append.
-      pendingDirection = savedPages.length > 0 ? 'prev' : 'next';
+      savedPages = [];
+      lastObservedSig = '';
+      pendingDirection = 'next';
       switchingGuard = {
         fromChapter: prevChapterNorm,
-        toChapter: activeChapterKey,
+        toChapter: normalizeTitle(chapterTitle),
         fromSig: prevLastSig,
         until: Date.now() + 4500
       };
 
-      if (savedPages.length > 0) {
-        restoreSavedPagesToFeed();
-        if (triggerAdapterSelect && typeof adapter.selectChapter === 'function') {
-          adapter.selectChapter(chapterIndex);
-        }
-      } else {
-        updateFooterStatus();
-        showLoading(true);
-        if (triggerAdapterSelect && typeof adapter.selectChapter === 'function') {
-          adapter.selectChapter(chapterIndex);
-        }
+      updateFooterStatus();
+      showLoading(true);
+      if (triggerAdapterSelect && typeof adapter.selectChapter === 'function') {
+        adapter.selectChapter(chapterIndex);
       }
     }
 
@@ -656,7 +644,6 @@ export async function executeWithRetry(fn, opts = {}) {
       const norm = normalizeTitle(title);
       if (!norm) return;
       currentChapterTitle = title.trim();
-      switchLocalChapterBucket(currentChapterTitle);
       if (chapters.length === 0) {
         renderChapterList();
         return;
@@ -671,12 +658,9 @@ export async function executeWithRetry(fn, opts = {}) {
       renderChapterList();
     }
 
-    function refreshCurrentChapter(blocks) {
-      const detected =
-        (typeof adapter.getCurrentChapter === 'function' && adapter.getCurrentChapter()) ||
-        (blocks && blocks.find((b) => b.type === 'h')?.text) ||
-        '';
-
+    function refreshCurrentChapter() {
+      if (typeof adapter.getCurrentChapter !== 'function') return;
+      const detected = adapter.getCurrentChapter();
       if (detected && normalizeTitle(detected) !== normalizeTitle(currentChapterTitle)) {
         syncActiveChapter(detected);
       }
@@ -713,6 +697,28 @@ export async function executeWithRetry(fn, opts = {}) {
       scrollArea.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
     }
 
+    function insertTurnSorted(feed, turnEl, pageNum) {
+      const existingTurns = Array.from(feed.querySelectorAll('.cx-turn'));
+      const insertBeforeEl = existingTurns.find((el) => Number(el.dataset.pageNum) > pageNum);
+      if (insertBeforeEl) {
+        feed.insertBefore(turnEl, insertBeforeEl);
+      } else {
+        feed.appendChild(turnEl);
+      }
+    }
+
+    function syncSavedPagesIntoFeed() {
+      const feed = document.getElementById('cx-chat-feed');
+      if (!feed) return;
+      savedPages.sort((a, b) => a.pageNum - b.pageNum);
+      savedPages.forEach((record) => {
+        const exists = feed.querySelector(`.cx-turn[data-sig="${CSS.escape(record.sig)}"]`);
+        if (!exists) {
+          insertTurnSorted(feed, createTurnElement(record, false), record.pageNum);
+        }
+      });
+    }
+
     function appendBlocks(blocks) {
       const feed = document.getElementById('cx-chat-feed');
       if (!feed || !blocks || blocks.length === 0) return;
@@ -722,68 +728,61 @@ export async function executeWithRetry(fn, opts = {}) {
         .join('\n')
         .slice(0, 300);
 
-      // Ignore stale redraws from the previous chapter while a chapter switch is in flight
+      // Ignore stale redraws of the exact pre-switch page while a chapter switch is in flight
       if (switchingGuard) {
         const now = Date.now();
-        const detectedNorm = normalizeTitle(
-          (typeof adapter.getCurrentChapter === 'function' && adapter.getCurrentChapter()) || ''
-        );
-        const blockHeadingNorm = normalizeTitle(blocks.find((b) => b.type === 'h')?.text || '');
-        const mismatchHeading =
-          Boolean(blockHeadingNorm) &&
-          Boolean(switchingGuard.toChapter) &&
-          blockHeadingNorm !== switchingGuard.toChapter;
-        const stillOnOldChapter =
-          mismatchHeading ||
-          (switchingGuard.fromChapter && detectedNorm === switchingGuard.fromChapter) ||
-          (switchingGuard.fromSig && sig === switchingGuard.fromSig);
-        if (now < switchingGuard.until && stillOnOldChapter) {
+        const isOldPage = Boolean(switchingGuard.fromSig) && sig === switchingGuard.fromSig;
+        if (now < switchingGuard.until && isOldPage) {
           return;
         }
         switchingGuard = null;
       }
 
+      // While waiting for a flip to complete, ignore premature snapshots of the pre-flip page
+      if (paginationTx && paginationTx.beforeSig && sig === paginationTx.beforeSig) {
+        return;
+      }
+
+      lastObservedSig = sig;
       hideLoading();
-      refreshCurrentChapter(blocks);
+      refreshCurrentChapter();
       maybeLoadChapters();
 
-      // If this exact page is already in local history, auto-seek past cached pages if user requested prev/next
+      // Reconcile incoming data against existing savedPages before deciding next step
       const existingIdx = savedPages.findIndex((p) => p.sig === sig);
       if (existingIdx !== -1) {
-        if (feed.querySelectorAll('.cx-turn').length === 0) {
-          restoreSavedPagesToFeed();
-        }
-        if (autoSeek) {
-          const hitBoundary = autoSeek.lastSig === sig || autoSeek.steps >= autoSeek.maxSteps;
-          if (hitBoundary) {
-            const dir = autoSeek.direction;
-            stopAutoSeek();
-            clearNoContentTimer();
+        // Refresh cached record blocks & keep DOM synced without clearing
+        savedPages[existingIdx].blocks = blocks;
+        syncSavedPagesIntoFeed();
+        markCurrentTurn(sig);
+
+        // If inside a pagination transaction, strictly step to the next page AFTER this page has been reconciled
+        if (paginationTx) {
+          if (paginationTx.steps >= paginationTx.maxSteps) {
+            const dir = paginationTx.direction;
+            finishPaginationTx();
             hideLoading();
-            setEdgeHint(dir === 'prev' ? 'top' : 'bottom', dir === 'prev' ? '↑ 已到最前页' : '↓ 已到最新页');
-            showToast(dir === 'prev' ? '已经到最前面了，没有更早内容' : '当前已是最新内容，没有更多下文');
+            showToast(dir === 'prev' ? '已达到最大自动跳过步数' : '已达到最大自动跳过步数');
           } else {
-            autoSeek.steps += 1;
-            autoSeek.lastSig = sig;
-            const dir = autoSeek.direction;
-            armNoContentTimer(dir);
-            autoSeek.timer = setTimeout(() => {
-              if (!autoSeek) return;
+            paginationTx.steps += 1;
+            paginationTx.beforeSig = sig;
+            armPaginationTimeout(paginationTx);
+            const dir = paginationTx.direction;
+            setTimeout(() => {
+              if (!paginationTx) return;
               if (dir === 'prev') adapter.prev();
               else adapter.next();
-            }, 220);
-            return;
+            }, 120);
           }
+          return;
         }
+
         pendingDirection = 'next';
         pendingUserPrompt = null;
         return;
       }
 
-      stopAutoSeek();
-      clearNoContentTimer();
-
-      const direction = pendingDirection;
+      const direction = paginationTx ? paginationTx.direction : pendingDirection;
       pendingDirection = 'next';
 
       let pageNum = 1;
@@ -805,8 +804,13 @@ export async function executeWithRetry(fn, opts = {}) {
         : '';
       pendingUserPrompt = null;
 
+      const nativePageInfo =
+        typeof adapter.getPageInfo === 'function' ? String(adapter.getPageInfo() || '').trim() : '';
+      const pageLabel = nativePageInfo ? `P.${pageNum} · ${nativePageInfo}` : `P.${pageNum}`;
+
       const record = {
         pageNum,
+        pageLabel,
         sig,
         chapter: currentChapterTitle,
         blocks,
@@ -816,21 +820,23 @@ export async function executeWithRetry(fn, opts = {}) {
       if (direction === 'prev') {
         savedPages.unshift(record);
         const turnEl = createTurnElement(record, false);
-        feed.prepend(turnEl);
+        insertTurnSorted(feed, turnEl, record.pageNum);
         scrollTurnIntoChat(turnEl, true);
       } else {
         savedPages.push(record);
         const turnEl = createTurnElement(record, true);
-        feed.appendChild(turnEl);
+        insertTurnSorted(feed, turnEl, record.pageNum);
         if (savedPages.length > 1) {
           scrollTurnIntoChat(turnEl, true);
         }
       }
 
-      persistSavedPages();
+      markCurrentTurn(sig);
+      trimSessionPages();
+      finishPaginationTx();
     }
 
-    function restoreSavedPagesToFeed() {
+    function restoreSavedPagesToFeed(scrollToTop = false) {
       const feed = document.getElementById('cx-chat-feed');
       if (!feed || savedPages.length === 0) return;
 
@@ -841,13 +847,19 @@ export async function executeWithRetry(fn, opts = {}) {
       });
       updateFooterStatus();
 
-      // Scroll only the chat container itself (never call scrollIntoView which can jump sibling scrollbars)
       const scrollArea = document.getElementById('cx-chat-scroll');
-      const lastTurn = feed.lastElementChild;
-      if (scrollArea && lastTurn) {
+      if (!scrollArea) return;
+      if (scrollToTop) {
         requestAnimationFrame(() => {
-          scrollArea.scrollTop = Math.max(0, lastTurn.offsetTop - 16);
+          scrollArea.scrollTop = 0;
         });
+      } else {
+        const lastTurn = feed.lastElementChild;
+        if (lastTurn) {
+          requestAnimationFrame(() => {
+            scrollArea.scrollTop = Math.max(0, lastTurn.offsetTop - 16);
+          });
+        }
       }
     }
 
@@ -878,23 +890,12 @@ export async function executeWithRetry(fn, opts = {}) {
       }
 
       if (customPrompt) pendingUserPrompt = customPrompt;
-      pendingDirection = 'next';
-      stopAutoSeek();
-      autoSeek = { direction: 'next', steps: 0, maxSteps: 15, lastSig: '', timer: null };
-      armNoContentTimer('next');
-      setEdgeHint('bottom', '✦ 正在生成下文…');
-      showLoading(true);
-      adapter.next();
+      beginPaginationTx('next', () => adapter.next());
     }
 
     function requestPrevSegment() {
       if (activeStream) activeStream.finish();
-      pendingDirection = 'prev';
-      stopAutoSeek();
-      autoSeek = { direction: 'prev', steps: 0, maxSteps: 15, lastSig: '', timer: null };
-      armNoContentTimer('prev');
-      setEdgeHint('top', '✦ 正在加载上一段…');
-      adapter.prev();
+      beginPaginationTx('prev', () => adapter.prev());
     }
 
     function setEdgeHint(edge, text) {
@@ -925,7 +926,7 @@ export async function executeWithRetry(fn, opts = {}) {
         'wheel',
         (e) => {
           const now = Date.now();
-          if (now < cooldownUntil || loadingEl) return;
+          if (now < cooldownUntil || loadingEl || paginationTx) return;
 
           clearTimeout(resetTimer);
           resetTimer = setTimeout(clearAccum, 600);
@@ -948,17 +949,10 @@ export async function executeWithRetry(fn, opts = {}) {
             if (bottomOverscroll >= 140) {
               clearAccum();
               cooldownUntil = now + 1500;
-              // If currently typing, finish current stream first; otherwise fetch next page
               if (activeStream) {
                 activeStream.finish();
               } else {
-                pendingDirection = 'next';
-                stopAutoSeek();
-                autoSeek = { direction: 'next', steps: 0, maxSteps: 15, lastSig: '', timer: null };
-                armNoContentTimer('next');
-                setEdgeHint('bottom', '✦ 正在生成下文…');
-                showLoading(true);
-                adapter.next();
+                beginPaginationTx('next', () => adapter.next());
               }
             }
           } else {
@@ -1028,9 +1022,10 @@ export async function executeWithRetry(fn, opts = {}) {
       newBtn.innerHTML = '<span>+ 新建对话</span><span class="cx-kbd">⌘K</span>';
       newBtn.addEventListener('click', () => {
         if (activeStream) activeStream.cancel();
-        stopAutoSeek();
+        finishPaginationTx();
         savedPages = [];
-        persistSavedPages();
+        lastObservedSig = '';
+        trimSessionPages();
         const feed = document.getElementById('cx-chat-feed');
         if (feed) feed.innerHTML = '';
         pendingDirection = 'next';
@@ -1124,6 +1119,7 @@ export async function executeWithRetry(fn, opts = {}) {
       tools.className = 'cx-composer-tools';
 
       const prevPill = document.createElement('button');
+      prevPill.id = 'cx-prev-pill';
       prevPill.type = 'button';
       prevPill.className = 'cx-action-pill';
       prevPill.textContent = '↑ 上一段';
@@ -1285,7 +1281,7 @@ export async function executeWithRetry(fn, opts = {}) {
 
     function clearCurrentFeed() {
       if (activeStream) activeStream.cancel();
-      stopAutoSeek();
+      finishPaginationTx();
       savedPages = [];
       const feed = document.getElementById('cx-chat-feed');
       if (feed) feed.innerHTML = '';
@@ -1315,16 +1311,12 @@ export async function executeWithRetry(fn, opts = {}) {
         adapter.observeTheme(setTheme);
       }
 
-      // Initialize active chapter bucket from adapter if available right away
       const initialChapter =
         typeof adapter.getCurrentChapter === 'function' ? adapter.getCurrentChapter() : '';
       if (initialChapter) {
         currentChapterTitle = initialChapter;
-        activeChapterKey = normalizeTitle(initialChapter) || '__default__';
-        savedPages = pagesByChapter[activeChapterKey] || [];
       }
 
-      // Prefer native chapter sidebar docking when the adapter supports it (e.g. isTrusted-guarded SPAs)
       if (typeof adapter.mountNativeChapterSidebar === 'function') {
         usesNativeSidebar = Boolean(
           adapter.mountNativeChapterSidebar({
@@ -1342,12 +1334,7 @@ export async function executeWithRetry(fn, opts = {}) {
         renderChapterList();
       }
       updateFooterStatus();
-
-      if (savedPages.length > 0) {
-        restoreSavedPagesToFeed();
-      } else {
-        showLoading();
-      }
+      showLoading();
     }
 
     return { mount, appendBlocks, setTheme, clearCurrentFeed };

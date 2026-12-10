@@ -165,6 +165,13 @@
       return selected ? selected.textContent.trim() : '';
     },
 
+    getPageInfo() {
+      const pageNumEl = document.querySelector(
+        '.renderTargetPageInfo_footer_pageNum, .readerFooter_progress, .readerCatalog_list_item_selected .readerCatalog_list_item_meta_progress'
+      );
+      return pageNumEl ? pageNumEl.textContent.replace(/\s+/g, ' ').trim() : '';
+    },
+
     /**
      * Dock WeRead's native `.readerCatalog` directly into the left 260px Codex sidebar slot.
      * Because WeRead checks `event.isTrusted` on chapter clicks, letting the user click
@@ -310,6 +317,7 @@
           cancelable: true
         })
       );
+      setTimeout(() => this.requestSnapshot(), 650);
     },
 
     prev() {
@@ -323,6 +331,7 @@
           cancelable: true
         })
       );
+      setTimeout(() => this.requestSnapshot(), 650);
     }
   });
 })();

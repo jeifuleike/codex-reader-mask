@@ -22,16 +22,7 @@
     return origClearRect.call(this, x, y, w, h);
   };
 
-  const origFillRect = CanvasRenderingContext2D.prototype.fillRect;
-  CanvasRenderingContext2D.prototype.fillRect = function (x, y, w, h) {
-    const canvas = this.canvas;
-    if (canvas && w >= canvas.width * 0.5 && h >= canvas.height * 0.5) {
-      canvasItems.set(canvas, []);
-    }
-    return origFillRect.call(this, x, y, w, h);
-  };
-
-  // Also reset buffer when a site clears/resizes canvas via width/height setters
+  // Reset buffer when a site clears/resizes canvas via width/height setters (spec-guaranteed pixel wipe)
   ['width', 'height'].forEach((prop) => {
     const desc = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, prop);
     if (desc && desc.set && desc.get) {
@@ -181,7 +172,11 @@
 
   function scheduleEmit() {
     clearTimeout(emitTimer);
-    emitTimer = setTimeout(() => emitSnapshot(), 180);
+    emitTimer = setTimeout(() => {
+      emitSnapshot();
+      // Safety follow-up in case the canvas is attached/made visible slightly after fillText completes
+      setTimeout(() => emitSnapshot(), 320);
+    }, 220);
   }
 
   window.addEventListener('__cx_request_canvas_snapshot__', (e) => {
@@ -191,4 +186,50 @@
   window.addEventListener('__cx_clear_canvas_cache__', () => {
     document.querySelectorAll('canvas').forEach((c) => canvasItems.set(c, []));
   });
+
+  // Emit snapshot when a site swaps/mounts OR unhides pre-rendered <canvas> nodes
+  function observeCanvasSwaps() {
+    if (!document.body) return;
+    const observer = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        if (m.type === 'childList') {
+          const added = Array.from(m.addedNodes);
+          if (
+            added.some(
+              (n) =>
+                n.nodeType === 1 &&
+                (n.tagName === 'CANVAS' || (n.querySelector && n.querySelector('canvas')))
+            )
+          ) {
+            scheduleEmit();
+            return;
+          }
+        } else if (m.type === 'attributes') {
+          const t = m.target;
+          if (
+            t &&
+            t.nodeType === 1 &&
+            (t.tagName === 'CANVAS' ||
+              (typeof t.className === 'string' &&
+                (t.className.includes('canvas') || t.className.includes('renderTarget'))))
+          ) {
+            scheduleEmit();
+            return;
+          }
+        }
+      }
+    });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style', 'class']
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', observeCanvasSwaps, { once: true });
+  } else {
+    observeCanvasSwaps();
+  }
 })();
