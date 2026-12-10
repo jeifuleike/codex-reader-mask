@@ -100,6 +100,7 @@ export async function executeWithRetry(fn, opts = {}) {
     let pendingUserPrompt = null;
     let pendingDirection = 'next';
     let loadingEl = null;
+    let loadingTimeout = null;
     let activeStream = null;
     let chaptersLoaded = false;
 
@@ -205,7 +206,7 @@ export async function executeWithRetry(fn, opts = {}) {
       document.documentElement.classList.toggle('cx-theme-light', theme === 'light');
     }
 
-    function showLoading() {
+    function showLoading(withFallback = false) {
       const feed = document.getElementById('cx-chat-feed');
       if (!feed) return;
       hideLoading();
@@ -216,9 +217,23 @@ export async function executeWithRetry(fn, opts = {}) {
       feed.appendChild(loadingEl);
       const scrollArea = document.getElementById('cx-chat-scroll');
       if (scrollArea) scrollArea.scrollTo({ top: scrollArea.scrollHeight, behavior: 'smooth' });
+
+      if (withFallback) {
+        loadingTimeout = setTimeout(() => {
+          if (!loadingEl) return;
+          if (typeof adapter.requestSnapshot === 'function') {
+            adapter.requestSnapshot();
+          }
+          setTimeout(() => hideLoading(), 600);
+        }, 2800);
+      }
     }
 
     function hideLoading() {
+      if (loadingTimeout) {
+        clearTimeout(loadingTimeout);
+        loadingTimeout = null;
+      }
       if (loadingEl && loadingEl.parentNode) loadingEl.parentNode.removeChild(loadingEl);
       loadingEl = null;
     }
@@ -374,9 +389,7 @@ export async function executeWithRetry(fn, opts = {}) {
 
       let activeBtn = null;
       displayChapters.forEach((ch, idx) => {
-        const isCurrent =
-          Boolean(ch.active) ||
-          (currentChapterTitle && ch.title === currentChapterTitle);
+        const isCurrent = Boolean(ch.active);
 
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -387,6 +400,14 @@ export async function executeWithRetry(fn, opts = {}) {
 
         btn.addEventListener('click', () => {
           if (ch.synthetic || typeof adapter.selectChapter !== 'function') return;
+
+          // Clicking the already-active chapter simply scrolls to top instead of clearing and hanging
+          if (isCurrent && savedPages.length > 0) {
+            const scrollArea = document.getElementById('cx-chat-scroll');
+            if (scrollArea) scrollArea.scrollTo({ top: 0, behavior: 'smooth' });
+            return;
+          }
+
           chapters = chapters.map((item) => ({
             ...item,
             active: item.index === ch.index
@@ -394,14 +415,13 @@ export async function executeWithRetry(fn, opts = {}) {
           currentChapterTitle = ch.title;
           renderChapterList();
 
-          // Switch chapter: reset current feed & saved pages for clean top-to-bottom reading
           if (activeStream) activeStream.cancel();
           savedPages = [];
           persistSavedPages();
           const feed = document.getElementById('cx-chat-feed');
           if (feed) feed.innerHTML = '';
           pendingDirection = 'next';
-          showLoading();
+          showLoading(true);
           adapter.selectChapter(ch.index);
         });
 
@@ -414,21 +434,36 @@ export async function executeWithRetry(fn, opts = {}) {
       }
     }
 
+    function normalizeTitle(str) {
+      return String(str || '').replace(/\s+/g, '').trim();
+    }
+
+    function syncActiveChapter(title) {
+      const norm = normalizeTitle(title);
+      if (!norm) return;
+      currentChapterTitle = title.trim();
+      if (chapters.length === 0) {
+        renderChapterList();
+        return;
+      }
+      const hasMatch = chapters.some((ch) => normalizeTitle(ch.title) === norm);
+      if (hasMatch) {
+        chapters = chapters.map((ch) => ({
+          ...ch,
+          active: normalizeTitle(ch.title) === norm
+        }));
+      }
+      renderChapterList();
+    }
+
     function refreshCurrentChapter(blocks) {
       const detected =
         (typeof adapter.getCurrentChapter === 'function' && adapter.getCurrentChapter()) ||
         (blocks && blocks.find((b) => b.type === 'h')?.text) ||
         '';
 
-      if (detected && detected !== currentChapterTitle) {
-        currentChapterTitle = detected;
-        if (chapters.length > 0) {
-          chapters = chapters.map((ch) => ({
-            ...ch,
-            active: ch.title === currentChapterTitle
-          }));
-        }
-        renderChapterList();
+      if (detected && normalizeTitle(detected) !== normalizeTitle(currentChapterTitle)) {
+        syncActiveChapter(detected);
       }
     }
 
@@ -440,8 +475,15 @@ export async function executeWithRetry(fn, opts = {}) {
           if (Array.isArray(list) && list.length > 0) {
             chapters = list;
             const active = chapters.find((c) => c.active);
-            if (active) currentChapterTitle = active.title;
+            if (active) {
+              currentChapterTitle = active.title;
+            } else if (currentChapterTitle) {
+              syncActiveChapter(currentChapterTitle);
+              return;
+            }
             renderChapterList();
+          } else {
+            chaptersLoaded = false;
           }
         })
         .catch(() => {

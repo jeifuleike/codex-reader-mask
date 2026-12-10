@@ -8,16 +8,13 @@
 
   function scrapeCatalogFromDom() {
     const items = Array.from(
-      document.querySelectorAll('.readerCatalog_list .chapterItem, .readerCatalog_list li')
+      document.querySelectorAll('.readerCatalog_list .readerCatalog_list_item')
     );
     return items
       .map((el, index) => {
-        const textEl = el.querySelector('.chapterItem_text') || el;
+        const textEl = el.querySelector('.readerCatalog_list_item_title_text') || el;
         const title = (textEl.textContent || '').trim();
-        const active =
-          el.classList.contains('chapterItem_current') ||
-          el.classList.contains('readerCatalog_list_item_selected') ||
-          Boolean(el.querySelector('.chapterItem_current, .chapterItem_link_current'));
+        const active = el.classList.contains('readerCatalog_list_item_selected');
         return { index, title, active };
       })
       .filter((c) => c.title.length > 0);
@@ -44,10 +41,14 @@
     },
 
     getCurrentChapter() {
-      const el = document.querySelector(
-        '.readerTopBar_title_chapter, .readerChapterContent_header, .chapterItem_current .chapterItem_text'
+      const topChapter = document.querySelector('.readerTopBar_title_chapter');
+      if (topChapter && topChapter.textContent.trim()) {
+        return topChapter.textContent.trim();
+      }
+      const selected = document.querySelector(
+        '.readerCatalog_list_item_selected .readerCatalog_list_item_title_text'
       );
-      return el ? el.textContent.trim() : '';
+      return selected ? selected.textContent.trim() : '';
     },
 
     getChapters() {
@@ -76,23 +77,13 @@
     },
 
     selectChapter(index) {
-      const tryClick = () => {
-        const items = Array.from(
-          document.querySelectorAll('.readerCatalog_list .chapterItem, .readerCatalog_list li')
-        );
-        const target = items[index];
-        if (!target) return false;
-        const clickable = target.querySelector('.chapterItem_link, a, button') || target;
-        clickable.click();
-        return true;
-      };
-
-      if (tryClick()) return;
-      if (clickCatalogButton()) {
-        setTimeout(() => {
-          tryClick();
-        }, 280);
-      }
+      const items = Array.from(
+        document.querySelectorAll('.readerCatalog_list .readerCatalog_list_item')
+      );
+      const target = items[index];
+      if (!target) return false;
+      target.click();
+      return true;
     },
 
     getTheme() {
