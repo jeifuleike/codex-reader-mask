@@ -77,34 +77,57 @@
     },
 
     selectChapter(index) {
-      const clickTarget = () => {
+      const getTarget = () => {
         const items = Array.from(
           document.querySelectorAll('.readerCatalog_list .readerCatalog_list_item')
         );
-        const target = items[index];
-        if (!target) return false;
+        return items[index] || null;
+      };
+
+      const simulateMouseClick = (el) => {
         window.dispatchEvent(new Event('__cx_clear_canvas_cache__'));
-        target.scrollIntoView({ block: 'center' });
-        const deepest = target.querySelector('.readerCatalog_list_item_title_text') || target;
-        deepest.dispatchEvent(
-          new MouseEvent('click', { bubbles: true, cancelable: true, view: window })
-        );
+        el.scrollIntoView({ block: 'center' });
+        const rect = el.getBoundingClientRect();
+        const opts = {
+          bubbles: true,
+          cancelable: true,
+          view: window,
+          button: 0,
+          buttons: 1,
+          clientX: Math.round(rect.left + Math.min(24, rect.width / 2)),
+          clientY: Math.round(rect.top + rect.height / 2)
+        };
+        el.dispatchEvent(new PointerEvent('pointerdown', opts));
+        el.dispatchEvent(new MouseEvent('mousedown', opts));
+        el.dispatchEvent(new PointerEvent('pointerup', opts));
+        el.dispatchEvent(new MouseEvent('mouseup', opts));
+        el.dispatchEvent(new MouseEvent('click', opts));
         return true;
       };
 
-      const isOpen = Boolean(document.querySelector('.wr_mask_Show'));
-      if (isOpen) {
-        return clickTarget();
+      const target = getTarget();
+      if (!target) return false;
+
+      if (target.getBoundingClientRect().height > 0) {
+        return simulateMouseClick(target);
       }
 
       if (!clickCatalogButton()) return false;
-      setTimeout(() => {
-        clickTarget();
-        setTimeout(() => {
-          const mask = document.querySelector('.wr_mask_Show');
-          if (mask) mask.click();
-        }, 500);
-      }, 300);
+
+      let attempts = 0;
+      const timer = setInterval(() => {
+        attempts += 1;
+        const el = getTarget();
+        if (el && el.getBoundingClientRect().height > 0) {
+          clearInterval(timer);
+          simulateMouseClick(el);
+          return;
+        }
+        if (attempts >= 15) {
+          clearInterval(timer);
+        }
+      }, 80);
+
       return true;
     },
 
