@@ -36,33 +36,50 @@ for (const file of jsFiles) {
   execFileSync(process.execPath, ['--check', file], { stdio: 'inherit' });
 }
 
-// 3. Unit-test adapter-registry + weread adapter matching in a sandboxed VM
+// 3. Unit-test adapter-registry + all built-in adapters routing in a sandboxed VM
 const sandbox = {
   window: {
     location: {
       href: 'https://weread.qq.com/web/reader/abc123kdef456',
-      pathname: '/web/reader/abc123kdef456'
+      pathname: '/web/reader/abc123kdef456',
+      search: ''
     }
   },
-  URL
+  URL,
+  URLSearchParams
 };
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(root, 'src/core/adapter-registry.js'), 'utf8'), sandbox);
 vm.runInContext(fs.readFileSync(path.join(root, 'src/adapters/weread.js'), 'utf8'), sandbox);
+vm.runInContext(fs.readFileSync(path.join(root, 'src/adapters/weread-search.js'), 'utf8'), sandbox);
+vm.runInContext(fs.readFileSync(path.join(root, 'src/adapters/twitter.js'), 'utf8'), sandbox);
 
 const registry = sandbox.window.__CX_REGISTRY__;
 assert.ok(registry, '__CX_REGISTRY__ should be initialized');
-assert.equal(registry.listAdapters().length, 1);
+assert.equal(registry.listAdapters().length, 3);
 
-const matched = registry.resolveAdapter('https://weread.qq.com/web/reader/abc123kdef456');
-assert.equal(matched?.id, 'weread');
-assert.equal(matched.getBookId(), 'weread:abc123');
-assert.equal(typeof matched.mountNativeChapterSidebar, 'function');
-assert.equal(typeof matched.setNativeChapterMask, 'function');
+const wereadReader = registry.resolveAdapter('https://weread.qq.com/web/reader/abc123kdef456');
+assert.equal(wereadReader?.id, 'weread');
+assert.equal(wereadReader.getBookId(), 'weread:abc123');
+assert.equal(typeof wereadReader.mountNativeChapterSidebar, 'function');
+assert.equal(typeof wereadReader.setNativeChapterMask, 'function');
 
-const unmatched = registry.resolveAdapter('https://weread.qq.com/web/shelf');
+const wereadSearch = registry.resolveAdapter('https://weread.qq.com/web/search/books?keyword=test');
+assert.equal(wereadSearch?.id, 'weread-search');
+assert.equal(wereadSearch?.mode, 'search');
+assert.equal(typeof wereadSearch.onQuery, 'function');
+
+const wereadShelf = registry.resolveAdapter('https://weread.qq.com/web/shelf');
+assert.equal(wereadShelf?.id, 'weread-search');
+
+const twitterFeed = registry.resolveAdapter('https://x.com/home');
+assert.equal(twitterFeed?.id, 'twitter');
+assert.equal(twitterFeed?.mode, 'feed');
+assert.equal(typeof twitterFeed.onQuery, 'function');
+
+const unmatched = registry.resolveAdapter('https://example.org/unknown');
 assert.equal(unmatched, null);
 
 assert.throws(() => registry.registerAdapter({ id: 'broken' }), /Invalid adapter/);
 
-console.log(`All checks passed (${referencedFiles.size} manifest assets, ${jsFiles.length} JS files).`);
+console.log(`All checks passed (${referencedFiles.size} manifest assets, ${jsFiles.length} JS files, 3 adapters).`);

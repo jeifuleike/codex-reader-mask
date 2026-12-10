@@ -14,7 +14,9 @@
 
     const ui = uiFactory.createChatUI(adapter);
     ui.mount();
-    adapter.start((blocks) => ui.appendBlocks(blocks));
+    adapter.start((blocks) => ui.appendBlocks(blocks), {
+      clearFeed: () => ui.clearCurrentFeed()
+    });
   }
 
   if (document.readyState === 'loading') {

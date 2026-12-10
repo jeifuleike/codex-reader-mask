@@ -91,6 +91,8 @@ export async function executeWithRetry(fn, opts = {}) {
     const bookId =
       typeof adapter.getBookId === 'function' ? adapter.getBookId() : `${adapter.id}:default`;
     const storageKey = `cx_reader_chapters_v3:${bookId}`;
+    const mode = adapter.mode || 'reader';
+    const enablePersistence = !adapter.disablePersistence && mode === 'reader';
 
     let isHidden = false;
     let isBossOpen = false;
@@ -106,6 +108,46 @@ export async function executeWithRetry(fn, opts = {}) {
     let chaptersLoaded = false;
     let switchingGuard = null;
     let autoSeek = null;
+    let noContentTimer = null;
+    let toastTimer = null;
+
+    function showToast(message) {
+      let el = document.getElementById('cx-toast');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'cx-toast';
+        document.body.appendChild(el);
+      }
+      el.textContent = message;
+      el.classList.add('cx-show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.classList.remove('cx-show');
+      }, 2400);
+    }
+
+    function clearNoContentTimer() {
+      if (noContentTimer) {
+        clearTimeout(noContentTimer);
+        noContentTimer = null;
+      }
+    }
+
+    function armNoContentTimer(direction) {
+      clearNoContentTimer();
+      noContentTimer = setTimeout(() => {
+        noContentTimer = null;
+        stopAutoSeek();
+        hideLoading();
+        if (direction === 'prev') {
+          setEdgeHint('top', '↑ 已到最前，没有更早内容');
+          showToast('没有更早的上一段内容了');
+        } else {
+          setEdgeHint('bottom', '↓ 暂无更多新内容');
+          showToast('暂未加载到新内容，可能已到末尾或请再试一次');
+        }
+      }, 2400);
+    }
 
     function stopAutoSeek() {
       if (autoSeek && autoSeek.timer) clearTimeout(autoSeek.timer);
@@ -137,6 +179,7 @@ export async function executeWithRetry(fn, opts = {}) {
     }
 
     function loadAllChapterPages() {
+      if (!enablePersistence) return {};
       try {
         const raw = localStorage.getItem(storageKey);
         if (!raw) return {};
@@ -157,6 +200,10 @@ export async function executeWithRetry(fn, opts = {}) {
     }
 
     function persistSavedPages() {
+      if (!enablePersistence) {
+        updateFooterStatus();
+        return;
+      }
       try {
         if (savedPages.length > MAX_SAVED_PAGES) {
           savedPages = savedPages.slice(savedPages.length - MAX_SAVED_PAGES);
@@ -172,9 +219,10 @@ export async function executeWithRetry(fn, opts = {}) {
     function switchLocalChapterBucket(chapterTitle) {
       const nextKey = normalizeTitle(chapterTitle) || '__default__';
       if (nextKey === activeChapterKey) return;
+      const isInitialMigration = activeChapterKey === '__default__';
       // Migrate initial __default__ pages into the first detected chapter key
       if (
-        activeChapterKey === '__default__' &&
+        isInitialMigration &&
         savedPages.length > 0 &&
         (!pagesByChapter[nextKey] || pagesByChapter[nextKey].length === 0)
       ) {
@@ -184,6 +232,17 @@ export async function executeWithRetry(fn, opts = {}) {
       activeChapterKey = nextKey;
       savedPages = pagesByChapter[activeChapterKey] || [];
       persistSavedPages();
+
+      // When crossing from one real chapter into another (e.g. pagination across chapters),
+      // clear old chapter turns from the DOM so two chapters never mix in the same thread.
+      if (!isInitialMigration) {
+        if (activeStream) activeStream.cancel();
+        const feed = document.getElementById('cx-chat-feed');
+        if (feed) feed.innerHTML = '';
+        if (savedPages.length > 0) {
+          restoreSavedPagesToFeed();
+        }
+      }
     }
 
     function updateFooterStatus() {
@@ -363,6 +422,80 @@ export async function executeWithRetry(fn, opts = {}) {
       rafId = requestAnimationFrame(tick);
     }
 
+    function createCardElement(b) {
+      const card = document.createElement('div');
+      const isClickable = Boolean(b.href || typeof b.onClick === 'function');
+      card.className = 'cx-card' + (isClickable ? ' cx-card-clickable' : '');
+
+      if (b.title || b.meta) {
+        const head = document.createElement('div');
+        head.className = 'cx-card-head';
+        if (b.title) {
+          const title = document.createElement('div');
+          title.className = 'cx-card-title';
+          title.textContent = b.title;
+          head.appendChild(title);
+        }
+        if (b.meta) {
+          const meta = document.createElement('div');
+          meta.className = 'cx-card-meta';
+          meta.textContent = b.meta;
+          head.appendChild(meta);
+        }
+        card.appendChild(head);
+      }
+
+      if (b.summary) {
+        const summary = document.createElement('div');
+        summary.className = 'cx-card-summary';
+        summary.textContent = b.summary;
+        card.appendChild(summary);
+      }
+
+      if (Array.isArray(b.media) && b.media.length > 0) {
+        const wrap = document.createElement('div');
+        wrap.className = 'cx-card-media-wrap';
+
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'cx-media-toggle';
+        toggle.textContent = `[附件: ${b.media.length} 项媒体 · 点击展开]`;
+
+        const grid = document.createElement('div');
+        grid.className = 'cx-media-grid';
+        b.media.forEach((m) => {
+          const img = document.createElement('img');
+          img.src = m.src;
+          img.alt = m.alt || '';
+          img.loading = 'lazy';
+          grid.appendChild(img);
+        });
+
+        toggle.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const open = grid.classList.toggle('cx-open');
+          toggle.textContent = open
+            ? `[收起 ${b.media.length} 项媒体]`
+            : `[附件: ${b.media.length} 项媒体 · 点击展开]`;
+        });
+
+        wrap.append(toggle, grid);
+        card.appendChild(wrap);
+      }
+
+      if (isClickable) {
+        card.addEventListener('click', () => {
+          if (typeof b.onClick === 'function') {
+            b.onClick();
+          } else if (b.href) {
+            window.location.href = b.href;
+          }
+        });
+      }
+
+      return card;
+    }
+
     function createTurnElement(pageRecord, animate) {
       const turn = document.createElement('div');
       turn.className = 'cx-turn';
@@ -397,13 +530,18 @@ export async function executeWithRetry(fn, opts = {}) {
       assistant.appendChild(content);
       turn.appendChild(assistant);
 
-      if (animate) {
+      const hasCards = pageRecord.blocks.some((b) => b.type === 'card');
+      if (animate && !hasCards) {
         streamBlocks(content, pageRecord.blocks);
       } else {
         pageRecord.blocks.forEach((b) => {
-          const el = document.createElement(b.type === 'h' ? 'h3' : 'p');
-          el.textContent = b.text;
-          content.appendChild(el);
+          if (b.type === 'card') {
+            content.appendChild(createCardElement(b));
+          } else {
+            const el = document.createElement(b.type === 'h' ? 'h3' : 'p');
+            el.textContent = b.text;
+            content.appendChild(el);
+          }
         });
       }
 
@@ -431,6 +569,7 @@ export async function executeWithRetry(fn, opts = {}) {
 
       if (activeStream) activeStream.cancel();
       stopAutoSeek();
+      clearNoContentTimer();
       const feed = document.getElementById('cx-chat-feed');
       if (feed) feed.innerHTML = '';
 
@@ -578,7 +717,10 @@ export async function executeWithRetry(fn, opts = {}) {
       const feed = document.getElementById('cx-chat-feed');
       if (!feed || !blocks || blocks.length === 0) return;
 
-      const sig = blocks.map((b) => b.text).join('\n').slice(0, 300);
+      const sig = blocks
+        .map((b) => (b.type === 'card' ? `${b.title || ''}|${b.meta || ''}|${b.summary || ''}` : b.text || ''))
+        .join('\n')
+        .slice(0, 300);
 
       // Ignore stale redraws from the previous chapter while a chapter switch is in flight
       if (switchingGuard) {
@@ -616,12 +758,15 @@ export async function executeWithRetry(fn, opts = {}) {
           if (hitBoundary) {
             const dir = autoSeek.direction;
             stopAutoSeek();
+            clearNoContentTimer();
             hideLoading();
             setEdgeHint(dir === 'prev' ? 'top' : 'bottom', dir === 'prev' ? '↑ 已到最前页' : '↓ 已到最新页');
+            showToast(dir === 'prev' ? '已经到最前面了，没有更早内容' : '当前已是最新内容，没有更多下文');
           } else {
             autoSeek.steps += 1;
             autoSeek.lastSig = sig;
             const dir = autoSeek.direction;
+            armNoContentTimer(dir);
             autoSeek.timer = setTimeout(() => {
               if (!autoSeek) return;
               if (dir === 'prev') adapter.prev();
@@ -636,6 +781,7 @@ export async function executeWithRetry(fn, opts = {}) {
       }
 
       stopAutoSeek();
+      clearNoContentTimer();
 
       const direction = pendingDirection;
       pendingDirection = 'next';
@@ -706,6 +852,14 @@ export async function executeWithRetry(fn, opts = {}) {
     }
 
     function requestNextSegment(customPrompt) {
+      // In search/feed modes, non-empty composer text executes an in-site search query
+      if (customPrompt && typeof adapter.onQuery === 'function') {
+        pendingUserPrompt = `检索相关记录：${customPrompt}`;
+        showLoading(true);
+        adapter.onQuery(customPrompt);
+        return;
+      }
+
       if (activeStream) {
         activeStream.finish();
         return;
@@ -727,6 +881,7 @@ export async function executeWithRetry(fn, opts = {}) {
       pendingDirection = 'next';
       stopAutoSeek();
       autoSeek = { direction: 'next', steps: 0, maxSteps: 15, lastSig: '', timer: null };
+      armNoContentTimer('next');
       setEdgeHint('bottom', '✦ 正在生成下文…');
       showLoading(true);
       adapter.next();
@@ -737,6 +892,7 @@ export async function executeWithRetry(fn, opts = {}) {
       pendingDirection = 'prev';
       stopAutoSeek();
       autoSeek = { direction: 'prev', steps: 0, maxSteps: 15, lastSig: '', timer: null };
+      armNoContentTimer('prev');
       setEdgeHint('top', '✦ 正在加载上一段…');
       adapter.prev();
     }
@@ -799,6 +955,7 @@ export async function executeWithRetry(fn, opts = {}) {
                 pendingDirection = 'next';
                 stopAutoSeek();
                 autoSeek = { direction: 'next', steps: 0, maxSteps: 15, lastSig: '', timer: null };
+                armNoContentTimer('next');
                 setEdgeHint('bottom', '✦ 正在生成下文…');
                 showLoading(true);
                 adapter.next();
@@ -992,7 +1149,12 @@ export async function executeWithRetry(fn, opts = {}) {
       const input = document.createElement('textarea');
       input.id = 'cx-composer-input';
       input.rows = 1;
-      input.placeholder = '向 Codex 追问细节…（按 Enter 继续向下生成）';
+      input.placeholder =
+        mode === 'search'
+          ? '输入书名或关键词按 Enter 搜索…'
+          : mode === 'feed'
+            ? '输入关键词搜贴，或直接按 Enter 加载更多…'
+            : '向 Codex 追问细节…（按 Enter 继续向下生成）';
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
           e.preventDefault();
@@ -1121,9 +1283,21 @@ export async function executeWithRetry(fn, opts = {}) {
       );
     }
 
+    function clearCurrentFeed() {
+      if (activeStream) activeStream.cancel();
+      stopAutoSeek();
+      savedPages = [];
+      const feed = document.getElementById('cx-chat-feed');
+      if (feed) feed.innerHTML = '';
+      updateFooterStatus();
+    }
+
     function mount() {
       captureOriginalFavicons();
       document.documentElement.classList.add('cx-app-open');
+      if (mode === 'reader') {
+        document.documentElement.classList.add('cx-lock-scroll');
+      }
       applyTitleAndFavicon();
       buildShell();
       buildBossOverlay();
@@ -1176,7 +1350,7 @@ export async function executeWithRetry(fn, opts = {}) {
       }
     }
 
-    return { mount, appendBlocks, setTheme };
+    return { mount, appendBlocks, setTheme, clearCurrentFeed };
   }
 
   window.__CX_CHAT_UI__ = { createChatUI };

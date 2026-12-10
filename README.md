@@ -44,9 +44,11 @@
 
 ## 已支持站点
 
-| 站点 | 匹配规则 | 提取方式 | 适配器 |
+| 站点 | 场景模式 | 匹配规则 | 适配器 |
 | --- | --- | --- | --- |
-| 微信读书网页版 | `https://weread.qq.com/web/reader/*` | Canvas `fillText` Hook | `src/adapters/weread.js` |
+| 微信读书阅读页 | `reader`（沉浸阅读） | `https://weread.qq.com/web/reader/*` | `src/adapters/weread.js` |
+| 微信读书搜书 & 书架 | `search`（搜书选书） | `https://weread.qq.com/*`（非阅读页） | `src/adapters/weread-search.js` |
+| X / Twitter | `feed`（论坛信息流） | `https://x.com/*`, `https://twitter.com/*` | `src/adapters/twitter.js` |
 
 ## 适配新网站
 
