@@ -85,18 +85,16 @@
       };
 
       const triggerClick = (el) => {
-        const beforeTitle = this.getCurrentChapter();
         window.dispatchEvent(new Event('__cx_clear_canvas_cache__'));
         el.scrollIntoView({ block: 'center' });
-        el.click();
-
-        // Fallback: if WeRead didn't react within 400ms, click the inner container once
-        setTimeout(() => {
-          if (this.getCurrentChapter() === beforeTitle) {
-            const inner = el.querySelector('.readerCatalog_list_item_inner');
-            if (inner) inner.click();
-          }
-        }, 400);
+        // Click the innermost title text node so the click bubbles up through
+        // _title_text -> _title -> _info -> _inner -> li (hits Vue's @click regardless of layer)
+        const titleNode =
+          el.querySelector('.readerCatalog_list_item_title_text') ||
+          el.querySelector('.readerCatalog_list_item_title') ||
+          el.querySelector('.readerCatalog_list_item_info') ||
+          el;
+        titleNode.click();
         return true;
       };
 
