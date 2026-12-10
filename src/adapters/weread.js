@@ -83,8 +83,12 @@
         );
         const target = items[index];
         if (!target) return false;
+        window.dispatchEvent(new Event('__cx_clear_canvas_cache__'));
         target.scrollIntoView({ block: 'center' });
-        target.click();
+        const deepest = target.querySelector('.readerCatalog_list_item_title_text') || target;
+        deepest.dispatchEvent(
+          new MouseEvent('click', { bubbles: true, cancelable: true, view: window })
+        );
         return true;
       };
 
@@ -96,6 +100,10 @@
       if (!clickCatalogButton()) return false;
       setTimeout(() => {
         clickTarget();
+        setTimeout(() => {
+          const mask = document.querySelector('.wr_mask_Show');
+          if (mask) mask.click();
+        }, 500);
       }, 300);
       return true;
     },

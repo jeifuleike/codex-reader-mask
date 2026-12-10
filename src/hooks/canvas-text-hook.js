@@ -22,6 +22,31 @@
     return origClearRect.call(this, x, y, w, h);
   };
 
+  const origFillRect = CanvasRenderingContext2D.prototype.fillRect;
+  CanvasRenderingContext2D.prototype.fillRect = function (x, y, w, h) {
+    const canvas = this.canvas;
+    if (canvas && w >= canvas.width * 0.5 && h >= canvas.height * 0.5) {
+      canvasItems.set(canvas, []);
+    }
+    return origFillRect.call(this, x, y, w, h);
+  };
+
+  // Also reset buffer when a site clears/resizes canvas via width/height setters
+  ['width', 'height'].forEach((prop) => {
+    const desc = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, prop);
+    if (desc && desc.set && desc.get) {
+      Object.defineProperty(HTMLCanvasElement.prototype, prop, {
+        configurable: true,
+        enumerable: desc.enumerable,
+        get: desc.get,
+        set(val) {
+          canvasItems.set(this, []);
+          return desc.set.call(this, val);
+        }
+      });
+    }
+  });
+
   const origFillText = CanvasRenderingContext2D.prototype.fillText;
   CanvasRenderingContext2D.prototype.fillText = function (text, x, y) {
     try {
@@ -161,5 +186,9 @@
 
   window.addEventListener('__cx_request_canvas_snapshot__', (e) => {
     emitSnapshot(e?.detail?.selector);
+  });
+
+  window.addEventListener('__cx_clear_canvas_cache__', () => {
+    document.querySelectorAll('canvas').forEach((c) => canvasItems.set(c, []));
   });
 })();
