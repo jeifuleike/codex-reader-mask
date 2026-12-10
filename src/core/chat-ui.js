@@ -90,7 +90,7 @@ export async function executeWithRetry(fn, opts = {}) {
   function createChatUI(adapter) {
     const bookId =
       typeof adapter.getBookId === 'function' ? adapter.getBookId() : `${adapter.id}:default`;
-    const storageKey = `cx_reader_pages_v1:${bookId}`;
+    const storageKey = `cx_reader_chapters_v2:${bookId}`;
 
     let isHidden = false;
     let isBossOpen = false;
@@ -104,10 +104,12 @@ export async function executeWithRetry(fn, opts = {}) {
     let activeStream = null;
     let chaptersLoaded = false;
 
-    // Persisted reading state: ordered top-to-bottom by pageNum
-    let savedPages = loadSavedPages();
+    // Persisted reading state per chapter: { [chapterKey]: PageRecord[] }
+    let pagesByChapter = loadAllChapterPages();
     let chapters = [];
     let currentChapterTitle = '';
+    let activeChapterKey = '__default__';
+    let savedPages = pagesByChapter[activeChapterKey] || [];
 
     function loadMaskPref() {
       try {
@@ -126,17 +128,23 @@ export async function executeWithRetry(fn, opts = {}) {
       }
     }
 
-    function loadSavedPages() {
+    function loadAllChapterPages() {
       try {
         const raw = localStorage.getItem(storageKey);
-        if (!raw) return [];
+        if (!raw) return {};
         const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) return [];
-        return parsed
-          .filter((p) => p && typeof p.sig === 'string' && Array.isArray(p.blocks))
-          .sort((a, b) => a.pageNum - b.pageNum);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+        const clean = {};
+        for (const [key, list] of Object.entries(parsed)) {
+          if (Array.isArray(list)) {
+            clean[key] = list
+              .filter((p) => p && typeof p.sig === 'string' && Array.isArray(p.blocks))
+              .sort((a, b) => a.pageNum - b.pageNum);
+          }
+        }
+        return clean;
       } catch (_) {
-        return [];
+        return {};
       }
     }
 
@@ -145,11 +153,29 @@ export async function executeWithRetry(fn, opts = {}) {
         if (savedPages.length > MAX_SAVED_PAGES) {
           savedPages = savedPages.slice(savedPages.length - MAX_SAVED_PAGES);
         }
-        localStorage.setItem(storageKey, JSON.stringify(savedPages));
+        pagesByChapter[activeChapterKey] = savedPages;
+        localStorage.setItem(storageKey, JSON.stringify(pagesByChapter));
       } catch (_) {
         // Ignore quota errors
       }
       updateFooterStatus();
+    }
+
+    function switchLocalChapterBucket(chapterTitle) {
+      const nextKey = normalizeTitle(chapterTitle) || '__default__';
+      if (nextKey === activeChapterKey) return;
+      // Migrate initial __default__ pages into the first detected chapter key
+      if (
+        activeChapterKey === '__default__' &&
+        savedPages.length > 0 &&
+        (!pagesByChapter[nextKey] || pagesByChapter[nextKey].length === 0)
+      ) {
+        pagesByChapter[nextKey] = savedPages;
+        delete pagesByChapter.__default__;
+      }
+      activeChapterKey = nextKey;
+      savedPages = pagesByChapter[activeChapterKey] || [];
+      persistSavedPages();
     }
 
     function updateFooterStatus() {
@@ -401,7 +427,6 @@ export async function executeWithRetry(fn, opts = {}) {
         btn.addEventListener('click', () => {
           if (ch.synthetic || typeof adapter.selectChapter !== 'function') return;
 
-          // Clicking the already-active chapter simply scrolls to top instead of clearing and hanging
           if (isCurrent && savedPages.length > 0) {
             const scrollArea = document.getElementById('cx-chat-scroll');
             if (scrollArea) scrollArea.scrollTo({ top: 0, behavior: 'smooth' });
@@ -416,13 +441,24 @@ export async function executeWithRetry(fn, opts = {}) {
           renderChapterList();
 
           if (activeStream) activeStream.cancel();
-          savedPages = [];
-          persistSavedPages();
           const feed = document.getElementById('cx-chat-feed');
           if (feed) feed.innerHTML = '';
+
+          // Switch to this chapter's local cache bucket (never wipe previously loaded chapters)
+          activeChapterKey = normalizeTitle(ch.title) || '__default__';
+          savedPages = pagesByChapter[activeChapterKey] || [];
           pendingDirection = 'next';
-          showLoading(true);
-          adapter.selectChapter(ch.index);
+
+          if (savedPages.length > 0) {
+            // Instant render from local cache without re-loading or re-animating
+            restoreSavedPagesToFeed();
+            // Keep underlying site in sync quietly so "继续生成下文" continues from this chapter
+            adapter.selectChapter(ch.index);
+          } else {
+            updateFooterStatus();
+            showLoading(true);
+            adapter.selectChapter(ch.index);
+          }
         });
 
         list.appendChild(btn);
@@ -442,6 +478,7 @@ export async function executeWithRetry(fn, opts = {}) {
       const norm = normalizeTitle(title);
       if (!norm) return;
       currentChapterTitle = title.trim();
+      switchLocalChapterBucket(currentChapterTitle);
       if (chapters.length === 0) {
         renderChapterList();
         return;
@@ -907,6 +944,15 @@ export async function executeWithRetry(fn, opts = {}) {
       }
       if (typeof adapter.observeTheme === 'function') {
         adapter.observeTheme(setTheme);
+      }
+
+      // Initialize active chapter bucket from adapter if available right away
+      const initialChapter =
+        typeof adapter.getCurrentChapter === 'function' ? adapter.getCurrentChapter() : '';
+      if (initialChapter) {
+        currentChapterTitle = initialChapter;
+        activeChapterKey = normalizeTitle(initialChapter) || '__default__';
+        savedPages = pagesByChapter[activeChapterKey] || [];
       }
 
       renderChapterList();
