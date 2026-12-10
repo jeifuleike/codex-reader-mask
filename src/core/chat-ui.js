@@ -250,7 +250,19 @@ export async function executeWithRetry(fn, opts = {}) {
           if (typeof adapter.requestSnapshot === 'function') {
             adapter.requestSnapshot();
           }
-          setTimeout(() => hideLoading(), 600);
+          setTimeout(() => {
+            const feedNow = document.getElementById('cx-chat-feed');
+            if (feedNow && feedNow.querySelectorAll('.cx-turn').length === 0) {
+              if (savedPages.length > 0) {
+                restoreSavedPagesToFeed();
+              } else if (loadingEl) {
+                loadingEl.innerHTML =
+                  '<span class="cx-thought-icon">!</span><span>章节加载较慢，请再点一次左侧章节或按 Alt+D 查看原站。</span>';
+              }
+              return;
+            }
+            hideLoading();
+          }, 700);
         }, 2800);
       }
     }
@@ -537,9 +549,12 @@ export async function executeWithRetry(fn, opts = {}) {
       refreshCurrentChapter(blocks);
       maybeLoadChapters();
 
-      // If this exact page is already in local history, scroll to it without duplicating
+      // If this exact page is already in local history, ensure the feed is actually populated before returning
       const existingIdx = savedPages.findIndex((p) => p.sig === sig);
       if (existingIdx !== -1) {
+        if (feed.querySelectorAll('.cx-turn').length === 0) {
+          restoreSavedPagesToFeed();
+        }
         const existingEl = feed.querySelector(`.cx-turn[data-sig="${CSS.escape(sig)}"]`);
         if (existingEl) {
           existingEl.scrollIntoView({ behavior: 'smooth', block: 'start' });

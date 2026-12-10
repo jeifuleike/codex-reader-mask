@@ -83,8 +83,8 @@
         );
         const target = items[index];
         if (!target) return false;
-        const inner = target.querySelector('.readerCatalog_list_item_inner') || target;
-        inner.click();
+        target.scrollIntoView({ block: 'center' });
+        target.click();
         return true;
       };
 
@@ -93,15 +93,10 @@
         return clickTarget();
       }
 
-      // Open WeRead's catalog drawer first (Vue ignores clicks while the drawer is closed)
       if (!clickCatalogButton()) return false;
       setTimeout(() => {
         clickTarget();
-        setTimeout(() => {
-          const mask = document.querySelector('.wr_mask_Show');
-          if (mask) mask.click();
-        }, 450);
-      }, 180);
+      }, 300);
       return true;
     },
 
