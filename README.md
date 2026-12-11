@@ -77,6 +77,10 @@ pnpm run check
 
 依次执行 TypeScript 类型检查、Biome 代码检查、Vitest DOM/组件单测、自动化门禁单测以及 WXT 生产构建。
 
+## 更新日志
+
+版本变更与自动更新弹窗的中文记录统一维护在 [CHANGELOG.md](CHANGELOG.md)。
+
 ## 适配新网站
 
 详见 [docs/ADDING_ADAPTER.md](docs/ADDING_ADAPTER.md)。
