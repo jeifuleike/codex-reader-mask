@@ -24,6 +24,7 @@
 
 ### 新增
 
+- 新增每日检查 GitHub main 分支更新提醒，并在 Popup 展示中文更新日志与更新指引。
 - 新增扩展 Popup 控制面板，可实时开关伪装外壳、切换章节标题伪装与调节流式打字机速度，并通过 `chrome.storage.local` 跨标签页同步。
 - 新增强类型 `SourceAdapter` / `ContentBlock` 契约，站点数据源统一在 `src/adapters/index.ts` 注册。
 
