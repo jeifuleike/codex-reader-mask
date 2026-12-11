@@ -2,6 +2,7 @@ import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from '../../src/core/storage';
 import type { ReaderSettings } from '../../src/types/adapter';
+import { UpdatePanel } from './UpdatePanel';
 import './popup.css';
 
 function PopupApp() {
@@ -71,6 +72,8 @@ function PopupApp() {
           />
         </div>
       </div>
+
+      <UpdatePanel />
 
       <div class="popup-card popup-shortcuts">
         <div class="popup-row">
