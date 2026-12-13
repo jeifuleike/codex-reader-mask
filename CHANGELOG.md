@@ -19,6 +19,7 @@
 ### 工程与自动化
 
 - 新增 `docs/LINEAR_CONTROL_PLANE.md`，说明 Linear + AI 产品经理控制面板与云服务器单飞队列的接入方式、队列契约与最小参考实现，并在 README 目录树中登记该文档。
+- 加固 Linear 队列契约：补充 API Key 吊销/最小权限、flock 失效语义、systemd 运行用户与沙箱加固、GraphQL `errors` 处理、Webhook HMAC 参考实现、崩溃幂等恢复与分支重置说明，并新增 `tests/linear-control-plane.test.ts` 回归测试。
 
 ## [v3.0.0] - 2026-12-11
 
