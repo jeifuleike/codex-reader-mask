@@ -338,6 +338,7 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
       finishAllStreams();
       finishPaginationTx();
       setPages([]);
+      pagesRef.current = [];
       setCurrentSig('');
       lastObservedSigRef.current = '';
       pendingDirectionRef.current = 'next';
@@ -497,6 +498,7 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
     finishAllStreams();
     finishPaginationTx();
     setPages([]);
+    pagesRef.current = [];
     setCurrentSig('');
     lastObservedSigRef.current = '';
     pendingDirectionRef.current = 'next';
@@ -595,6 +597,7 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
       finishAllStreams();
       finishPaginationTx();
       setPages([]);
+      pagesRef.current = [];
       setCurrentSig('');
     };
 
@@ -618,15 +621,21 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
   // Global shortcuts: Alt+Q (Boss Key), Alt+D (Raw page toggle), Cmd/Ctrl+K (New chat)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
+      const target = e.target instanceof Element ? e.target : null;
       const isEditableTarget =
         !!target &&
-        (target.isContentEditable ||
+        ((target instanceof HTMLElement && target.isContentEditable) ||
           target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           !!target.closest('[contenteditable="true"]'));
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === 'KeyK' && !isEditableTarget) {
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.code === 'KeyK' &&
+        !isEditableTarget
+      ) {
         e.preventDefault();
         handleNewChat();
         return;

@@ -223,4 +223,45 @@ describe('ReaderApp UI integration', () => {
     await flush();
     expect(document.documentElement.classList.contains('cx-mask-hidden')).toBe(true);
   });
+
+  it('keeps the page when a snapshot returns synchronously after a new-chat reset', async () => {
+    let emitRef: ((blocks: ContentBlock[]) => void) | null = null;
+    const blocks: ContentBlock[] = [{ type: 'p', text: 'Context turn one' }];
+    const requestSnapshot = vi.fn(() => emitRef?.(blocks));
+    const mockAdapter: SourceAdapter = {
+      id: 'mock-site',
+      name: 'Mock Reader',
+      mode: 'feed',
+      match: () => true,
+      start: (emit) => {
+        emitRef = emit;
+      },
+      next: () => {},
+      prev: () => {},
+      requestSnapshot
+    };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={mockAdapter} />, root);
+    await flush();
+
+    emitRef!(blocks);
+    await flush();
+    expect(root.querySelectorAll('.cx-turn')).toHaveLength(1);
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        ctrlKey: true,
+        code: 'KeyK',
+        bubbles: true,
+        cancelable: true
+      })
+    );
+    await flush();
+
+    expect(requestSnapshot).toHaveBeenCalledTimes(1);
+    expect(root.querySelectorAll('.cx-turn')).toHaveLength(1);
+    expect(root.textContent).toContain('Context turn one');
+  });
 });

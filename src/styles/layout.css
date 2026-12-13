@@ -217,6 +217,7 @@
 
 .cx-footer-status {
   opacity: 0.78;
+  flex-shrink: 0;
 }
 
 .cx-status-dot {
