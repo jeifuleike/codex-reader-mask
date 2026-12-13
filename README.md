@@ -34,7 +34,8 @@
 ├── deploy/openhands/               # 云服务器 OpenHands Docker 自主开发部署模板
 ├── docs/
 │   ├── ADDING_ADAPTER.md           # 新增网站数据源适配指南
-│   └── GIT_AUTOMATION.md           # 云服务器 OpenHands + GitHub 自动审查合并指南
+│   ├── GIT_AUTOMATION.md           # 云服务器 OpenHands + GitHub 自动审查合并指南
+│   └── LINEAR_CONTROL_PLANE.md     # Linear + AI 产品经理控制面板与云端单飞队列接入指南
 └── tests/                          # Vitest + happy-dom 单元测试与自动化门禁测试
 ```
 
