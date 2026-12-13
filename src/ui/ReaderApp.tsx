@@ -9,9 +9,12 @@ import {
 } from '../core/pagination';
 import {
   DEFAULT_SETTINGS,
+  isShellEnabled,
   loadLocalMaskPref,
   loadSettings,
+  normalizeSettings,
   observeSettings,
+  resolveTheme,
   saveSettings
 } from '../core/storage';
 import { TitleMaskController } from '../core/title-mask';
@@ -20,6 +23,7 @@ import type {
   ContentBlock,
   PageDirection,
   PageRecord,
+  ReaderSettings,
   SourceAdapter
 } from '../types/adapter';
 import { BossOverlay } from './components/BossOverlay';
@@ -59,10 +63,11 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
   const [currentChapterTitle, setCurrentChapterTitle] = useState('');
   const [usesNativeSidebar, setUsesNativeSidebar] = useState(false);
 
-  const [isMaskChapters, setIsMaskChapters] = useState<boolean>(() => loadLocalMaskPref());
-  const [charsPerFrame, setCharsPerFrame] = useState<number>(
-    DEFAULT_SETTINGS.typewriterCharsPerFrame
+  const [settings, setSettings] = useState<ReaderSettings>(() =>
+    normalizeSettings({ ...DEFAULT_SETTINGS, maskChapters: loadLocalMaskPref() })
   );
+  const isMaskChapters = settings.maskChapters;
+  const charsPerFrame = settings.typewriterCharsPerFrame;
   const [isHidden, setIsHidden] = useState(false);
   const [isBossOpen, setIsBossOpen] = useState(false);
   const [pagingLocked, setPagingLocked] = useState(false);
@@ -86,12 +91,14 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
   currentChapterRef.current = currentChapterTitle;
   const usesNativeRef = useRef(false);
   usesNativeRef.current = usesNativeSidebar;
-  const isHiddenRef = useRef(false);
-  isHiddenRef.current = isHidden;
+  const shellVisibleRef = useRef(true);
   const isBossRef = useRef(false);
   isBossRef.current = isBossOpen;
   const loadingRef = useRef<string | null>(loadingText);
   loadingRef.current = loadingText;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const siteThemeRef = useRef<'light' | 'dark'>('dark');
 
   const historySlotRef = useRef<HTMLDivElement>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
@@ -506,34 +513,26 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
     adapter.requestSnapshot?.();
   }, [adapter, finishAllStreams, finishPaginationTx, showLoading]);
 
+  const updateSettings = useCallback((patch: Partial<ReaderSettings>) => {
+    setSettings((prev) => normalizeSettings({ ...prev, ...patch }, prev));
+    void saveSettings(patch);
+  }, []);
+
   const handleToggleMask = useCallback(() => {
-    setIsMaskChapters((prev) => {
-      const next = !prev;
-      void saveSettings({ maskChapters: next });
-      if (usesNativeRef.current) {
-        adapter.setNativeChapterMask?.(next);
-      }
-      return next;
-    });
-  }, [adapter]);
+    updateSettings({ maskChapters: !settingsRef.current.maskChapters });
+  }, [updateSettings]);
 
   const handleToggleBoss = useCallback(() => {
     setIsBossOpen((prev) => {
       const next = !prev;
-      syncNativeSidebarVisibility(isHiddenRef.current, next);
+      syncNativeSidebarVisibility(!shellVisibleRef.current, next);
       return next;
     });
   }, [syncNativeSidebarVisibility]);
 
   const handleToggleRaw = useCallback(() => {
-    setIsHidden((prev) => {
-      const next = !prev;
-      document.documentElement.classList.toggle('cx-mask-hidden', next);
-      titleMaskRef.current?.setHidden(next);
-      syncNativeSidebarVisibility(next, isBossRef.current);
-      return next;
-    });
-  }, [syncNativeSidebarVisibility]);
+    setIsHidden((prev) => !prev);
+  }, []);
 
   // Mount lifecycle: host classes, title/favicon spoofing, theme, native sidebar, adapter start, settings sync
   useEffect(() => {
@@ -546,11 +545,15 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
     titleMaskRef.current = titleMask;
     titleMask.start();
 
-    const applyTheme = (theme: 'light' | 'dark') => {
-      document.documentElement.classList.toggle('cx-theme-light', theme === 'light');
+    const applySiteTheme = (theme: 'light' | 'dark') => {
+      siteThemeRef.current = theme;
+      document.documentElement.classList.toggle(
+        'cx-theme-light',
+        resolveTheme(settingsRef.current, theme) === 'light'
+      );
     };
-    if (adapter.getTheme) applyTheme(adapter.getTheme());
-    adapter.observeTheme?.(applyTheme);
+    if (adapter.getTheme) applySiteTheme(adapter.getTheme());
+    adapter.observeTheme?.(applySiteTheme);
 
     const initialChapter = adapter.getCurrentChapter?.() || '';
     if (initialChapter) setCurrentChapterTitle(initialChapter);
@@ -569,28 +572,13 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
 
     // Sync persisted extension settings (including changes from Popup)
     void loadSettings().then((s) => {
-      setIsMaskChapters(s.maskChapters);
-      setCharsPerFrame(s.typewriterCharsPerFrame);
+      setSettings(s);
       if (mountedNative) adapter.setNativeChapterMask?.(s.maskChapters);
-      if (!s.enabled) {
-        setIsHidden(true);
-        document.documentElement.classList.add('cx-mask-hidden');
-        titleMask.setHidden(true);
-        if (mountedNative) adapter.setNativeChapterVisible?.(false);
-      }
     });
 
     const stopObserveSettings = observeSettings((s) => {
-      setIsMaskChapters(s.maskChapters);
-      setCharsPerFrame(s.typewriterCharsPerFrame);
+      setSettings(s);
       if (usesNativeRef.current) adapter.setNativeChapterMask?.(s.maskChapters);
-      const shouldHide = !s.enabled;
-      if (shouldHide !== isHiddenRef.current) {
-        setIsHidden(shouldHide);
-        document.documentElement.classList.toggle('cx-mask-hidden', shouldHide);
-        titleMask.setHidden(shouldHide);
-        syncNativeSidebarVisibility(shouldHide, isBossRef.current);
-      }
     });
 
     const clearCurrentFeed = () => {
@@ -608,15 +596,36 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
       titleMask.dispose();
       finishPaginationTx();
     };
-  }, [
-    adapter,
-    appendBlocks,
-    finishAllStreams,
-    finishPaginationTx,
-    handleChapterSelected,
-    mode,
-    syncNativeSidebarVisibility
-  ]);
+  }, [adapter, appendBlocks, finishAllStreams, finishPaginationTx, handleChapterSelected, mode]);
+
+  // Layout tokens + theme override + sidebar collapse react to settings changes
+  const { fontSizePx, lineHeight, chatWidthPx, sidebarCollapsed } = settings;
+  const effectiveTheme = resolveTheme(settings, siteThemeRef.current);
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--cx-font-size', `${fontSizePx}px`);
+    root.style.setProperty('--cx-line-height', String(lineHeight));
+    root.style.setProperty('--cx-chat-width', `${chatWidthPx}px`);
+    root.classList.toggle('cx-sidebar-collapsed', sidebarCollapsed);
+    root.classList.toggle('cx-theme-light', effectiveTheme === 'light');
+  }, [chatWidthPx, effectiveTheme, fontSizePx, lineHeight, sidebarCollapsed]);
+
+  const shellVisible = isShellEnabled(settings, adapter.id) && !isHidden;
+  shellVisibleRef.current = shellVisible;
+
+  // Per-site disable and the raw toggle share the same hidden state, restoring host title/scroll
+  useEffect(() => {
+    const hide = !shellVisible;
+    document.documentElement.classList.toggle('cx-mask-hidden', hide);
+    titleMaskRef.current?.setHidden(hide);
+    if (usesNativeSidebar) {
+      adapter.setNativeChapterVisible?.(!hide && !isBossRef.current);
+    }
+  }, [adapter, shellVisible, usesNativeSidebar]);
+
+  useEffect(() => {
+    if (shellVisible) adapter.setNativeChapterMask?.(settings.maskChapters);
+  }, [adapter, settings.maskChapters, shellVisible]);
 
   // Global shortcuts: Alt+Q (Boss Key), Alt+D (Raw page toggle), Cmd/Ctrl+K (New chat)
   useEffect(() => {
@@ -634,7 +643,7 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
         !e.altKey &&
         !e.shiftKey &&
         e.code === 'KeyK' &&
-        !isHiddenRef.current &&
+        shellVisibleRef.current &&
         !isEditableTarget
       ) {
         e.preventDefault();

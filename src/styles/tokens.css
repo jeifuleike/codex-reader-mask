@@ -3,7 +3,10 @@
 :root {
   --cx-sidebar-width: 260px;
   --cx-header-height: 52px;
+  /* Layout tokens mirrored from ReaderSettings so inline overrides take effect live. */
   --cx-chat-width: 780px;
+  --cx-font-size: 15px;
+  --cx-line-height: 1.85;
   --cx-bg-main: #1b1c1f;
   --cx-bg-sidebar: #131417;
   --cx-bg-surface: #25262b;

@@ -1,13 +1,104 @@
-import type { ReaderSettings } from '../types/adapter';
+import type { ReaderSettings, ThemeOverride } from '../types/adapter';
 
 const MASK_PREF_KEY = 'cx_reader_mask_chapters_v1';
 const SETTINGS_KEY = 'cx_reader_settings_v1';
 
+export const SETTINGS_LIMITS = {
+  typewriterCharsPerFrame: { min: 0, max: 20 },
+  fontSizePx: { min: 13, max: 18 },
+  lineHeight: { min: 1.5, max: 2.2 },
+  chatWidthPx: { min: 620, max: 980 }
+} as const;
+
 export const DEFAULT_SETTINGS: ReaderSettings = {
   maskChapters: true,
   enabled: true,
-  typewriterCharsPerFrame: 4
+  typewriterCharsPerFrame: 4,
+  fontSizePx: 15,
+  lineHeight: 1.85,
+  chatWidthPx: 780,
+  themeOverride: 'auto',
+  sidebarCollapsed: false,
+  disabledAdapters: []
 };
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
+
+function normalizeThemeOverride(value: unknown, fallback: ThemeOverride): ThemeOverride {
+  return value === 'dark' || value === 'light' || value === 'auto' ? value : fallback;
+}
+
+function normalizeDisabledAdapters(value: unknown, fallback: readonly string[]): string[] {
+  if (!Array.isArray(value)) return [...fallback];
+  const ids = value.filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+  return Array.from(new Set(ids));
+}
+
+export function normalizeSettings(
+  raw: Partial<ReaderSettings> | undefined,
+  fallback: ReaderSettings = DEFAULT_SETTINGS
+): ReaderSettings {
+  const stored = raw && typeof raw === 'object' ? raw : {};
+  return {
+    maskChapters:
+      typeof stored.maskChapters === 'boolean' ? stored.maskChapters : fallback.maskChapters,
+    enabled: typeof stored.enabled === 'boolean' ? stored.enabled : fallback.enabled,
+    typewriterCharsPerFrame: Math.round(
+      clampNumber(
+        stored.typewriterCharsPerFrame,
+        SETTINGS_LIMITS.typewriterCharsPerFrame.min,
+        SETTINGS_LIMITS.typewriterCharsPerFrame.max,
+        fallback.typewriterCharsPerFrame
+      )
+    ),
+    fontSizePx: Math.round(
+      clampNumber(
+        stored.fontSizePx,
+        SETTINGS_LIMITS.fontSizePx.min,
+        SETTINGS_LIMITS.fontSizePx.max,
+        fallback.fontSizePx
+      )
+    ),
+    lineHeight: Number(
+      clampNumber(
+        stored.lineHeight,
+        SETTINGS_LIMITS.lineHeight.min,
+        SETTINGS_LIMITS.lineHeight.max,
+        fallback.lineHeight
+      ).toFixed(2)
+    ),
+    chatWidthPx: Math.round(
+      clampNumber(
+        stored.chatWidthPx,
+        SETTINGS_LIMITS.chatWidthPx.min,
+        SETTINGS_LIMITS.chatWidthPx.max,
+        fallback.chatWidthPx
+      )
+    ),
+    themeOverride: normalizeThemeOverride(stored.themeOverride, fallback.themeOverride),
+    sidebarCollapsed:
+      typeof stored.sidebarCollapsed === 'boolean'
+        ? stored.sidebarCollapsed
+        : fallback.sidebarCollapsed,
+    disabledAdapters: normalizeDisabledAdapters(stored.disabledAdapters, fallback.disabledAdapters)
+  };
+}
+
+/** Shell is active only when globally enabled and not disabled for this adapter id. */
+export function isShellEnabled(settings: ReaderSettings, adapterId: string): boolean {
+  return settings.enabled && !settings.disabledAdapters.includes(adapterId);
+}
+
+/** Resolves the effective theme, letting a forced override win over the source site theme. */
+export function resolveTheme(
+  settings: ReaderSettings,
+  siteTheme: 'light' | 'dark'
+): 'light' | 'dark' {
+  return settings.themeOverride === 'auto' ? siteTheme : settings.themeOverride;
+}
 
 function hasChromeStorage(): boolean {
   return typeof chrome !== 'undefined' && Boolean(chrome.storage?.local);
@@ -31,25 +122,17 @@ export function saveLocalMaskPref(val: boolean): void {
 }
 
 export async function loadSettings(): Promise<ReaderSettings> {
-  const fallback: ReaderSettings = {
+  const fallback = normalizeSettings({
     ...DEFAULT_SETTINGS,
     maskChapters: loadLocalMaskPref()
-  };
+  });
   if (!hasChromeStorage()) return fallback;
 
   try {
     const result = await chrome.storage.local.get(SETTINGS_KEY);
     const stored = result?.[SETTINGS_KEY] as Partial<ReaderSettings> | undefined;
     if (!stored || typeof stored !== 'object') return fallback;
-    return {
-      maskChapters:
-        typeof stored.maskChapters === 'boolean' ? stored.maskChapters : fallback.maskChapters,
-      enabled: typeof stored.enabled === 'boolean' ? stored.enabled : DEFAULT_SETTINGS.enabled,
-      typewriterCharsPerFrame:
-        typeof stored.typewriterCharsPerFrame === 'number' && stored.typewriterCharsPerFrame >= 1
-          ? Math.min(20, Math.round(stored.typewriterCharsPerFrame))
-          : DEFAULT_SETTINGS.typewriterCharsPerFrame
-    };
+    return normalizeSettings(stored, fallback);
   } catch {
     return fallback;
   }
@@ -57,7 +140,7 @@ export async function loadSettings(): Promise<ReaderSettings> {
 
 export async function saveSettings(patch: Partial<ReaderSettings>): Promise<ReaderSettings> {
   const current = await loadSettings();
-  const next: ReaderSettings = { ...current, ...patch };
+  const next = normalizeSettings({ ...current, ...patch }, current);
   saveLocalMaskPref(next.maskChapters);
   if (hasChromeStorage()) {
     try {
@@ -80,7 +163,7 @@ export function observeSettings(onChange: (settings: ReaderSettings) => void): (
     if (areaName !== 'local' || !changes[SETTINGS_KEY]) return;
     const raw = changes[SETTINGS_KEY].newValue as Partial<ReaderSettings> | undefined;
     if (raw && typeof raw === 'object') {
-      onChange({ ...DEFAULT_SETTINGS, ...raw });
+      onChange(normalizeSettings(raw));
     }
   };
   chrome.storage.onChanged.addListener(listener);

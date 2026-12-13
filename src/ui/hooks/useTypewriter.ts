@@ -18,11 +18,12 @@ export function useTypewriter(
   charsPerFrame: number,
   onRegisterController?: (controller: TypewriterController | null) => void
 ): RenderedTextSlice[] {
+  const isInstant = !enabled || blocks.length === 0 || charsPerFrame <= 0;
   const [progress, setProgress] = useState<{ blockIdx: number; charIdx: number; done: boolean }>(
     () => ({
-      blockIdx: enabled ? 0 : blocks.length,
+      blockIdx: isInstant ? blocks.length : 0,
       charIdx: 0,
-      done: !enabled || blocks.length === 0
+      done: isInstant
     })
   );
 
@@ -30,8 +31,10 @@ export function useTypewriter(
   doneRef.current = progress.done;
 
   useEffect(() => {
-    if (!enabled || blocks.length === 0) {
-      setProgress({ blockIdx: blocks.length, charIdx: 0, done: true });
+    if (!enabled || blocks.length === 0 || charsPerFrame <= 0) {
+      const wasDone = doneRef.current;
+      doneRef.current = true;
+      if (!wasDone) setProgress({ blockIdx: blocks.length, charIdx: 0, done: true });
       return;
     }
 
