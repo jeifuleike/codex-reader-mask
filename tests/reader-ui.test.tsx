@@ -184,6 +184,32 @@ describe('ReaderApp UI integration', () => {
     await flush();
     expect(requestSnapshot).toHaveBeenCalledTimes(2);
 
+    // Shift-modified and editable-target key presses must not clear the chat
+    const beforeGuarded = requestSnapshot.mock.calls.length;
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        ctrlKey: true,
+        shiftKey: true,
+        code: 'KeyK',
+        bubbles: true,
+        cancelable: true
+      })
+    );
+    await flush();
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        ctrlKey: true,
+        code: 'KeyK',
+        bubbles: true,
+        cancelable: true
+      })
+    );
+    await flush();
+    expect(requestSnapshot).toHaveBeenCalledTimes(beforeGuarded);
+    input.remove();
+
     // Alt shortcuts still work after the Cmd/Ctrl+K binding
     window.dispatchEvent(
       new KeyboardEvent('keydown', { altKey: true, code: 'KeyQ', bubbles: true })
