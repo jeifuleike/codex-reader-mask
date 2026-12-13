@@ -634,6 +634,7 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
         !e.altKey &&
         !e.shiftKey &&
         e.code === 'KeyK' &&
+        !isHiddenRef.current &&
         !isEditableTarget
       ) {
         e.preventDefault();
