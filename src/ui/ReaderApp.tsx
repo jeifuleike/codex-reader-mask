@@ -47,8 +47,8 @@ export interface ReaderAppProps {
   adapter: SourceAdapter;
 }
 
-const DEFAULT_TOP_HINT = '↑ 顶部继续上滚加载上一段';
-const DEFAULT_BOTTOM_HINT = '↓ 底部继续下滚自动生成下文';
+const DEFAULT_TOP_HINT = '↑ 加载更早上下文';
+const DEFAULT_BOTTOM_HINT = '↓ 继续输出';
 
 export function ReaderApp({ adapter }: ReaderAppProps) {
   const mode = adapter.mode || 'reader';
@@ -154,7 +154,7 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
           adapter.requestSnapshot?.();
           loadingTimerRef.current = setTimeout(() => {
             if (pagesRef.current.length === 0) {
-              setLoadingText('章节加载较慢，请再点一次左侧章节或按 Alt+D 查看原站。');
+              setLoadingText('上下文加载较慢，请重试或按 Alt+D 查看原始页面。');
             } else {
               hideLoading();
             }
@@ -203,11 +203,11 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
           finishPaginationTx();
           hideLoading();
           if (dir === 'prev') {
-            flashEdgeHint('top', '↑ 已到最前，没有更早内容');
-            showToast('没有获取到更早的新页面数据');
+            flashEdgeHint('top', '↑ 已到上下文起点');
+            showToast('没有更早的上下文可加载');
           } else {
-            flashEdgeHint('bottom', '↓ 暂无更多新内容');
-            showToast('暂未获取到新页面数据，可能已到末尾');
+            flashEdgeHint('bottom', '↓ 已到本次输出末尾');
+            showToast('没有更多可继续输出的内容');
           }
         }, 350);
       }, 2600);
@@ -218,7 +218,7 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
   const beginPaginationTx = useCallback(
     (direction: PageDirection, runFlip: () => void): boolean => {
       if (paginationTxRef.current) {
-        showToast('正在获取并校对数据，请稍候…');
+        showToast('正在同步上下文，请稍候…');
         return false;
       }
 
@@ -226,7 +226,7 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
       setPagingLocked(true);
       flashEdgeHint(
         direction === 'prev' ? 'top' : 'bottom',
-        direction === 'prev' ? '✦ 正在获取并校对上一段…' : '✦ 正在获取并校对下文…'
+        direction === 'prev' ? '✦ 正在加载更早上下文…' : '✦ 正在继续输出…'
       );
       if (direction === 'next') showLoading(false);
 
@@ -389,7 +389,7 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
           if (activeTx.steps >= activeTx.maxSteps) {
             finishPaginationTx();
             hideLoading();
-            showToast('已达到最大自动跳过步数');
+            showToast('已达到最大上下文回溯步数');
           } else {
             activeTx.steps += 1;
             activeTx.beforeSig = sig;
@@ -419,7 +419,7 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
       pendingUserPromptRef.current = null;
 
       const nativePageInfo = String(adapter.getPageInfo?.() || '').trim();
-      const pageLabel = nativePageInfo ? `P.${pageNum} · ${nativePageInfo}` : `P.${pageNum}`;
+      const pageLabel = nativePageInfo ? `ctx #${pageNum} · ${nativePageInfo}` : `ctx #${pageNum}`;
 
       const record: PageRecord = {
         pageNum,
@@ -459,7 +459,7 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
   const requestNextSegment = useCallback(
     (customPrompt?: string) => {
       if (customPrompt && typeof adapter.onQuery === 'function') {
-        pendingUserPromptRef.current = `检索相关记录：${customPrompt}`;
+        pendingUserPromptRef.current = `关联检索：${customPrompt}`;
         showLoading(true);
         adapter.onQuery(customPrompt);
         return;
@@ -615,9 +615,15 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
     syncNativeSidebarVisibility
   ]);
 
-  // Global shortcuts: Alt+Q (Boss Key), Alt+D (Raw page toggle)
+  // Global shortcuts: Alt+Q (Boss Key), Alt+D (Raw page toggle), Cmd/Ctrl+K (New chat)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.code === 'KeyK') {
+        e.preventDefault();
+        handleNewChat();
+        return;
+      }
+
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
       if (e.code === 'KeyQ') {
         e.preventDefault();
@@ -631,7 +637,7 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [handleToggleBoss, handleToggleRaw]);
+  }, [handleNewChat, handleToggleBoss, handleToggleRaw]);
 
   // Edge overscroll auto-load
   useEffect(() => {
@@ -693,7 +699,6 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
     <>
       <div id="cx-app">
         <Sidebar
-          adapterId={adapter.id}
           pageCount={pages.length}
           isMaskChapters={isMaskChapters}
           usesNativeSidebar={usesNativeSidebar}

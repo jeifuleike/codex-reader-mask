@@ -34,7 +34,7 @@ export function MessageTurn({
     registerCb
   );
 
-  const pageBadgeText = record.pageLabel || `P.${record.pageNum}`;
+  const pageBadgeText = record.pageLabel || `ctx #${record.pageNum}`;
   const thoughtSeconds = 2 + (Math.abs(record.pageNum) % 4);
 
   return (

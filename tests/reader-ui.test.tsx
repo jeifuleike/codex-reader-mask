@@ -16,6 +16,7 @@ describe('ReaderApp UI integration', () => {
       root.remove();
     }
     document.documentElement.className = '';
+    localStorage.clear();
   });
 
   it('renders emitted blocks, handles Alt+Q boss key, Alt+D raw toggle, and card media expansion', async () => {
@@ -58,7 +59,7 @@ describe('ReaderApp UI integration', () => {
     await flush();
 
     expect(root.textContent).toContain('@codex_tester');
-    expect(root.textContent).toContain('P.1 · 1/10');
+    expect(root.textContent).toContain('ctx #1 · 1/10');
 
     // Expand card media toggle
     const mediaBtn = root.querySelector<HTMLButtonElement>('.cx-media-toggle');
@@ -95,5 +96,105 @@ describe('ReaderApp UI integration', () => {
     await flush();
     const pillAfter = root.querySelector('#cx-mask-pill')?.textContent;
     expect(pillAfter).not.toBe(pillBefore);
+  });
+
+  it('hides raw adapter ids and sensitive wording in the default disguised view', async () => {
+    const requestSnapshot = vi.fn();
+    const mockAdapter: SourceAdapter = {
+      id: 'weread',
+      name: 'WeRead',
+      mode: 'reader',
+      match: () => true,
+      start: () => {},
+      next: () => {},
+      prev: () => {},
+      getCurrentChapter: () => '第一章',
+      requestSnapshot
+    };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={mockAdapter} />, root);
+    await flush();
+
+    const text = root.textContent ?? '';
+    for (const token of ['weread', 'weread-search', 'twitter', '伪装']) {
+      expect(text).not.toContain(token);
+    }
+    expect(text).toContain('codex-workspace');
+    expect(text).toContain('sandbox · live');
+
+    // Sensitive toggle wording is replaced while keeping the DOM id for existing tests
+    expect(root.querySelector('#cx-mask-pill')).not.toBeNull();
+    expect(root.querySelector('.cx-mask-toggle-btn')?.textContent).toContain('会话别名');
+
+    // Edge hints and composer actions use Codex context wording
+    expect(root.querySelector('#cx-edge-top')?.textContent).toContain('加载更早上下文');
+    expect(root.querySelector('#cx-edge-bottom')?.textContent).toContain('继续输出');
+    expect(root.querySelector('#cx-prev-pill')?.textContent).toContain('加载更早上下文');
+    expect(root.querySelector('#cx-next-pill')?.textContent).toContain('继续输出');
+  });
+
+  it('binds Ctrl/Cmd+K to start a new chat without breaking Alt shortcuts', async () => {
+    const requestSnapshot = vi.fn();
+    let emitRef: ((blocks: ContentBlock[]) => void) | null = null;
+    const mockAdapter: SourceAdapter = {
+      id: 'mock-site',
+      name: 'Mock Reader',
+      mode: 'feed',
+      match: () => true,
+      start: (emit) => {
+        emitRef = emit;
+      },
+      next: () => {},
+      prev: () => {},
+      requestSnapshot
+    };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={mockAdapter} />, root);
+    await flush();
+
+    emitRef!([{ type: 'p', text: 'Context turn one' }]);
+    await flush();
+    expect(root.querySelectorAll('.cx-turn')).toHaveLength(1);
+
+    const metaKey = new KeyboardEvent('keydown', {
+      ctrlKey: true,
+      code: 'KeyK',
+      bubbles: true,
+      cancelable: true
+    });
+    window.dispatchEvent(metaKey);
+    await flush();
+
+    expect(metaKey.defaultPrevented).toBe(true);
+    expect(requestSnapshot).toHaveBeenCalledTimes(1);
+    expect(root.querySelectorAll('.cx-turn')).toHaveLength(0);
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        metaKey: true,
+        code: 'KeyK',
+        bubbles: true,
+        cancelable: true
+      })
+    );
+    await flush();
+    expect(requestSnapshot).toHaveBeenCalledTimes(2);
+
+    // Alt shortcuts still work after the Cmd/Ctrl+K binding
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { altKey: true, code: 'KeyQ', bubbles: true })
+    );
+    await flush();
+    expect(root.querySelector('#cx-boss-overlay')?.classList.contains('cx-open')).toBe(true);
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { altKey: true, code: 'KeyD', bubbles: true })
+    );
+    await flush();
+    expect(document.documentElement.classList.contains('cx-mask-hidden')).toBe(true);
   });
 });
