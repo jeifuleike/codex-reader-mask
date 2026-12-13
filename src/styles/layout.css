@@ -65,6 +65,15 @@
   user-select: none;
 }
 
+/* Collapsing the sidebar also zeroes the shared width token so the toast stays centered. */
+html.cx-sidebar-collapsed {
+  --cx-sidebar-width: 0px;
+}
+
+html.cx-sidebar-collapsed .cx-sidebar {
+  display: none;
+}
+
 .cx-sidebar-top {
   padding: 12px 12px 8px;
   display: flex;

@@ -1,5 +1,6 @@
 export type AdapterMode = 'reader' | 'search' | 'feed';
 export type ThemeMode = 'light' | 'dark';
+export type ThemeOverride = 'auto' | ThemeMode;
 export type PageDirection = 'prev' | 'next';
 
 export interface MediaItem {
@@ -78,5 +79,13 @@ export interface PageRecord {
 export interface ReaderSettings {
   maskChapters: boolean;
   enabled: boolean;
+  /** Characters rendered per animation frame; `0` disables the typewriter and renders instantly. */
   typewriterCharsPerFrame: number;
+  fontSizePx: number;
+  lineHeight: number;
+  chatWidthPx: number;
+  themeOverride: ThemeOverride;
+  sidebarCollapsed: boolean;
+  /** Adapter ids whose disguised shell is disabled on their own site only. */
+  disabledAdapters: string[];
 }

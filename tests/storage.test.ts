@@ -1,0 +1,175 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  DEFAULT_SETTINGS,
+  isShellEnabled,
+  loadSettings,
+  normalizeSettings,
+  observeSettings,
+  resolveTheme,
+  saveSettings
+} from '../src/core/storage';
+import type { ReaderSettings } from '../src/types/adapter';
+
+type ChromeMock = {
+  storage: {
+    local: { get: ReturnType<typeof vi.fn>; set: ReturnType<typeof vi.fn> };
+    onChanged: { addListener: ReturnType<typeof vi.fn>; removeListener: ReturnType<typeof vi.fn> };
+  };
+};
+
+let chromeMock: ChromeMock | null = null;
+
+function installChrome(stored?: unknown): ChromeMock {
+  const get = vi.fn(async (key: string) => (stored === undefined ? {} : { [key]: stored }));
+  const set = vi.fn(async () => {});
+  const mock: ChromeMock = {
+    storage: {
+      local: { get, set },
+      onChanged: { addListener: vi.fn(), removeListener: vi.fn() }
+    }
+  };
+  (globalThis as { chrome?: unknown }).chrome = mock;
+  chromeMock = mock;
+  return mock;
+}
+
+afterEach(() => {
+  (globalThis as { chrome?: unknown }).chrome = undefined;
+  chromeMock = null;
+  localStorage.clear();
+});
+
+const LEGACY: Partial<ReaderSettings> = {
+  maskChapters: false,
+  enabled: true,
+  typewriterCharsPerFrame: 0
+};
+
+describe('normalizeSettings', () => {
+  it('returns the documented defaults when nothing is stored', () => {
+    expect(normalizeSettings(undefined)).toEqual(DEFAULT_SETTINGS);
+    expect(DEFAULT_SETTINGS).toMatchObject({
+      maskChapters: true,
+      enabled: true,
+      typewriterCharsPerFrame: 4,
+      fontSizePx: 15,
+      lineHeight: 1.85,
+      chatWidthPx: 780,
+      themeOverride: 'auto',
+      sidebarCollapsed: false,
+      disabledAdapters: []
+    });
+  });
+
+  it('loads legacy records that only carry the original three fields', () => {
+    const settings = normalizeSettings(LEGACY);
+    expect(settings).toEqual({
+      ...DEFAULT_SETTINGS,
+      maskChapters: false,
+      typewriterCharsPerFrame: 0
+    });
+  });
+
+  it('keeps 0 for the typewriter but clamps every numeric field into range', () => {
+    expect(normalizeSettings({ typewriterCharsPerFrame: 0 }).typewriterCharsPerFrame).toBe(0);
+    expect(normalizeSettings({ typewriterCharsPerFrame: 99 }).typewriterCharsPerFrame).toBe(20);
+    expect(normalizeSettings({ typewriterCharsPerFrame: -8 }).typewriterCharsPerFrame).toBe(0);
+    expect(normalizeSettings({ fontSizePx: 9 }).fontSizePx).toBe(13);
+    expect(normalizeSettings({ fontSizePx: 24 }).fontSizePx).toBe(18);
+    expect(normalizeSettings({ lineHeight: 1.1 }).lineHeight).toBe(1.5);
+    expect(normalizeSettings({ lineHeight: 3 }).lineHeight).toBe(2.2);
+    expect(normalizeSettings({ chatWidthPx: 400 }).chatWidthPx).toBe(620);
+    expect(normalizeSettings({ chatWidthPx: 2400 }).chatWidthPx).toBe(980);
+  });
+
+  it('falls back to defaults for malformed values instead of throwing', () => {
+    const malformed = {
+      maskChapters: 'yes',
+      enabled: 1,
+      typewriterCharsPerFrame: Number.NaN,
+      fontSizePx: 'large',
+      lineHeight: null,
+      chatWidthPx: undefined,
+      themeOverride: 'sepia',
+      sidebarCollapsed: 'true',
+      disabledAdapters: 'weread'
+    } as unknown as Partial<ReaderSettings>;
+
+    expect(normalizeSettings(malformed)).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('normalizes theme override and the disabled adapter list', () => {
+    expect(normalizeSettings({ themeOverride: 'light' }).themeOverride).toBe('light');
+    expect(normalizeSettings({ themeOverride: 'dark' }).themeOverride).toBe('dark');
+
+    const cleaned = normalizeSettings({
+      disabledAdapters: ['weread', '', '  ', 'twitter', 'weread', 42] as unknown as string[]
+    });
+    expect(cleaned.disabledAdapters).toEqual(['weread', 'twitter']);
+  });
+});
+
+describe('settings gating helpers', () => {
+  it('disables the shell per adapter id without affecting other sites', () => {
+    const settings = normalizeSettings({ disabledAdapters: ['weread'] });
+    expect(isShellEnabled(settings, 'weread')).toBe(false);
+    expect(isShellEnabled(settings, 'twitter')).toBe(true);
+    expect(isShellEnabled(normalizeSettings({ enabled: false }), 'twitter')).toBe(false);
+  });
+
+  it('lets a forced theme win over the source site theme', () => {
+    expect(resolveTheme(normalizeSettings({}), 'light')).toBe('light');
+    expect(resolveTheme(normalizeSettings({}), 'dark')).toBe('dark');
+    expect(resolveTheme(normalizeSettings({ themeOverride: 'light' }), 'dark')).toBe('light');
+    expect(resolveTheme(normalizeSettings({ themeOverride: 'dark' }), 'light')).toBe('dark');
+  });
+});
+
+describe('chrome.storage persistence', () => {
+  it('loads a legacy stored record without errors and fills missing fields', async () => {
+    installChrome(LEGACY);
+    await expect(loadSettings()).resolves.toEqual({
+      ...DEFAULT_SETTINGS,
+      maskChapters: false,
+      typewriterCharsPerFrame: 0
+    });
+  });
+
+  it('falls back to defaults when no chrome storage is available', async () => {
+    await expect(loadSettings()).resolves.toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('persists a normalized patch, allowing a 0 typewriter speed', async () => {
+    const mock = installChrome(LEGACY);
+    const saved = await saveSettings({ typewriterCharsPerFrame: 0, fontSizePx: 99 });
+    expect(saved.typewriterCharsPerFrame).toBe(0);
+    expect(saved.fontSizePx).toBe(18);
+    expect(mock.storage.local.set).toHaveBeenCalledTimes(1);
+  });
+
+  it('normalizes settings pushed through the storage change observer', async () => {
+    const mock = installChrome(LEGACY);
+    await loadSettings();
+    const settingsKey = mock.storage.local.get.mock.calls[0][0] as string;
+    const onChange = vi.fn();
+    const stop = observeSettings(onChange);
+    const listener = mock.storage.onChanged.addListener.mock.calls[0][0] as (
+      changes: Record<string, { newValue?: unknown }>,
+      area: string
+    ) => void;
+
+    listener({ [settingsKey]: { newValue: LEGACY } }, 'local');
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        maskChapters: false,
+        typewriterCharsPerFrame: 0,
+        fontSizePx: 15,
+        themeOverride: 'auto',
+        disabledAdapters: []
+      })
+    );
+
+    stop();
+    expect(mock.storage.onChanged.removeListener).toHaveBeenCalledWith(listener);
+  });
+});

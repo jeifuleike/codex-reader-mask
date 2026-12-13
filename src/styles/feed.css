@@ -137,13 +137,13 @@
 .cx-assistant-content {
   padding-left: 32px;
   color: var(--cx-text-body);
-  font-size: 15.5px;
-  line-height: 1.9;
+  font-size: var(--cx-font-size);
+  line-height: var(--cx-line-height);
   letter-spacing: 0.01em;
 }
 
 .cx-assistant-content h3 {
-  font-size: 17px;
+  font-size: calc(var(--cx-font-size) + 2px);
   font-weight: 600;
   color: var(--cx-text);
   margin: 14px 0 10px;

@@ -1,10 +1,91 @@
 import { render } from 'preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ContentBlock, SourceAdapter } from '../src/types/adapter';
+import { normalizeSettings } from '../src/core/storage';
+import type { ContentBlock, ReaderSettings, SourceAdapter } from '../src/types/adapter';
 import { ReaderApp } from '../src/ui/ReaderApp';
+import { useTypewriter } from '../src/ui/hooks/useTypewriter';
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 20));
+}
+
+type StorageListener = (changes: Record<string, { newValue?: unknown }>, area: string) => void;
+
+const SETTINGS_KEY = 'cx_reader_settings_v1';
+
+function installChromeSettings(settings: Partial<ReaderSettings>): {
+  emit: (next: Partial<ReaderSettings>) => void;
+} {
+  let stored = normalizeSettings(settings);
+  const listeners: StorageListener[] = [];
+  (globalThis as { chrome?: unknown }).chrome = {
+    storage: {
+      local: {
+        get: async (key: string) => ({ [key]: stored }),
+        set: async () => {}
+      },
+      onChanged: {
+        addListener: (listener: StorageListener) => listeners.push(listener),
+        removeListener: (listener: StorageListener) => {
+          const idx = listeners.indexOf(listener);
+          if (idx >= 0) listeners.splice(idx, 1);
+        }
+      }
+    }
+  };
+  return {
+    emit: (next) => {
+      stored = normalizeSettings({ ...stored, ...next }, stored);
+      for (const listener of listeners) {
+        listener({ [SETTINGS_KEY]: { newValue: stored } }, 'local');
+      }
+    }
+  };
+}
+
+function makeAdapter(id: string, emitRef: { current: ((blocks: ContentBlock[]) => void) | null }) {
+  const adapter: SourceAdapter = {
+    id,
+    name: `Mock ${id}`,
+    mode: 'feed',
+    match: () => true,
+    start: (emit) => {
+      emitRef.current = emit;
+    },
+    next: () => {},
+    prev: () => {},
+    getTheme: () => 'dark'
+  };
+  return adapter;
+}
+
+function TypewriterHarness({
+  text,
+  animate,
+  charsPerFrame,
+  onRegister
+}: {
+  text: string;
+  animate: boolean;
+  charsPerFrame: number;
+  onRegister?: (controller: unknown) => void;
+}) {
+  const slices = useTypewriter(
+    [{ type: 'p', text }],
+    animate,
+    charsPerFrame,
+    onRegister as Parameters<typeof useTypewriter>[3]
+  );
+  return (
+    <div>
+      {slices.map((slice) => (
+        <p key={slice.text}>
+          {slice.text}
+          {slice.showCursor && <span class="cx-cursor" />}
+        </p>
+      ))}
+    </div>
+  );
 }
 
 describe('ReaderApp UI integration', () => {
@@ -16,7 +97,11 @@ describe('ReaderApp UI integration', () => {
       root.remove();
     }
     document.documentElement.className = '';
+    document.documentElement.removeAttribute('style');
+    document.title = '';
+    (globalThis as { chrome?: unknown }).chrome = undefined;
     localStorage.clear();
+    vi.restoreAllMocks();
   });
 
   it('renders emitted blocks, handles Alt+Q boss key, Alt+D raw toggle, and card media expansion', async () => {
@@ -277,5 +362,123 @@ describe('ReaderApp UI integration', () => {
     expect(requestSnapshot).toHaveBeenCalledTimes(1);
     expect(root.querySelectorAll('.cx-turn')).toHaveLength(1);
     expect(root.textContent).toContain('Context turn one');
+  });
+
+  it('renders full text instantly when the typewriter speed is 0 without starting a stream', async () => {
+    const onRegister = vi.fn();
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(
+      <TypewriterHarness
+        text="Instant body text"
+        animate
+        charsPerFrame={0}
+        onRegister={onRegister}
+      />,
+      root
+    );
+    await flush();
+
+    expect(root.textContent).toBe('Instant body text');
+    expect(root.querySelector('.cx-cursor')).toBeNull();
+    // No controller is registered, so no animation loop is scheduled for this turn.
+    expect(onRegister).not.toHaveBeenCalled();
+
+    render(null, root);
+    document.body.removeChild(root);
+
+    const streamed = vi.fn();
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(
+      <TypewriterHarness
+        text="Animated body text"
+        animate
+        charsPerFrame={2}
+        onRegister={streamed}
+      />,
+      root
+    );
+    await flush();
+
+    expect(streamed).toHaveBeenCalled();
+  });
+
+  it('applies typography tokens and theme override live when settings change', async () => {
+    const { emit } = installChromeSettings({
+      fontSizePx: 17,
+      lineHeight: 2,
+      chatWidthPx: 900,
+      themeOverride: 'light'
+    });
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('mock-site', emitRef)} />, root);
+    await flush();
+
+    const html = document.documentElement;
+    expect(html.style.getPropertyValue('--cx-font-size')).toBe('17px');
+    expect(html.style.getPropertyValue('--cx-line-height')).toBe('2');
+    expect(html.style.getPropertyValue('--cx-chat-width')).toBe('900px');
+    expect(html.classList.contains('cx-theme-light')).toBe(true);
+
+    emit({ fontSizePx: 13, lineHeight: 1.5, chatWidthPx: 620, themeOverride: 'dark' });
+    await flush();
+
+    expect(html.style.getPropertyValue('--cx-font-size')).toBe('13px');
+    expect(html.style.getPropertyValue('--cx-line-height')).toBe('1.5');
+    expect(html.style.getPropertyValue('--cx-chat-width')).toBe('620px');
+    expect(html.classList.contains('cx-theme-light')).toBe(false);
+  });
+
+  it('toggles the sidebar collapsed class from settings', async () => {
+    const { emit } = installChromeSettings({ sidebarCollapsed: true });
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('mock-site', emitRef)} />, root);
+    await flush();
+
+    expect(document.documentElement.classList.contains('cx-sidebar-collapsed')).toBe(true);
+
+    emit({ sidebarCollapsed: false });
+    await flush();
+    expect(document.documentElement.classList.contains('cx-sidebar-collapsed')).toBe(false);
+  });
+
+  it('hides the shell only for a disabled adapter while restoring the host title', async () => {
+    document.title = 'Original WeRead Page';
+    const { emit } = installChromeSettings({ disabledAdapters: ['weread'] });
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('weread', emitRef)} />, root);
+    await flush();
+
+    expect(root.querySelector('#cx-app')).not.toBeNull();
+    expect(document.documentElement.classList.contains('cx-mask-hidden')).toBe(true);
+    expect(document.title).toBe('Original WeRead Page');
+
+    emit({ disabledAdapters: [] });
+    await flush();
+    expect(document.documentElement.classList.contains('cx-mask-hidden')).toBe(false);
+    expect(document.title).toBe('Codex - Architecture & Refactoring');
+  });
+
+  it('keeps a disabled adapter isolated from other sites', async () => {
+    installChromeSettings({ disabledAdapters: ['weread'] });
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('twitter', emitRef)} />, root);
+    await flush();
+
+    expect(document.documentElement.classList.contains('cx-mask-hidden')).toBe(false);
+    expect(root.querySelector('#cx-app')).not.toBeNull();
   });
 });
