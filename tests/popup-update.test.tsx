@@ -1,10 +1,44 @@
 import { render } from 'preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UpdatePanel } from '../entrypoints/popup/UpdatePanel';
+import { PopupApp } from '../entrypoints/popup/main';
+import { normalizeSettings } from '../src/core/storage';
 import type { UpdateStorage } from '../src/core/update-checker';
+import type { ReaderSettings } from '../src/types/adapter';
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 20));
+}
+
+const SETTINGS_KEY = 'cx_reader_settings_v1';
+
+interface ChromeSettingsHarness {
+  read: () => ReaderSettings;
+}
+
+/** Minimal chrome.storage.local double that persists what saveSettings writes. */
+function installChromeSettings(initial: Partial<ReaderSettings> = {}): ChromeSettingsHarness {
+  let stored = normalizeSettings(initial);
+  (globalThis as { chrome?: unknown }).chrome = {
+    storage: {
+      local: {
+        get: async (key: string) => ({ [key]: stored }),
+        set: async (values: Record<string, unknown>) => {
+          const next = values[SETTINGS_KEY];
+          if (next && typeof next === 'object') stored = normalizeSettings(next as ReaderSettings);
+        }
+      },
+      onChanged: {
+        addListener: () => {},
+        removeListener: () => {}
+      }
+    }
+  };
+  return { read: () => stored };
+}
+
+function findSegment(root: HTMLElement, selector: string): HTMLButtonElement | undefined {
+  return Array.from(root.querySelectorAll<HTMLButtonElement>(selector)).find(Boolean);
 }
 
 function memoryStorage(): UpdateStorage {
@@ -123,5 +157,124 @@ describe('Popup UpdatePanel', () => {
 
     expect(root.textContent).toContain('检查失败');
     expect(root.querySelector('.popup-alert')?.textContent).toContain('网络异常');
+  });
+});
+
+describe('PopupApp control panel', () => {
+  let root: HTMLDivElement;
+
+  afterEach(() => {
+    if (root) {
+      render(null, root);
+      root.remove();
+    }
+    (globalThis as { chrome?: unknown }).chrome = undefined;
+    localStorage.clear();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  async function mount(detect: () => Promise<string | null>): Promise<void> {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('offline');
+      })
+    );
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<PopupApp detectActiveUrl={detect} />, root);
+    await flush();
+  }
+
+  it('detects the active site, flags it, and toggles per-site switches via disabledAdapters', async () => {
+    const harness = installChromeSettings();
+    await mount(async () => 'https://weread.qq.com/web/reader/abc123');
+
+    expect(root.textContent).toContain('已识别：微信读书 · 阅读页');
+    const rows = Array.from(root.querySelectorAll<HTMLElement>('.popup-site-row'));
+    expect(rows.map((row) => row.dataset.adapterId)).toEqual([
+      'weread',
+      'weread-search',
+      'twitter'
+    ]);
+    const currentRow = rows.find((row) => row.dataset.adapterId === 'weread');
+    expect(currentRow?.textContent).toContain('当前');
+
+    const wereadToggle = currentRow?.querySelector<HTMLButtonElement>('.popup-toggle');
+    expect(wereadToggle?.textContent).toBe('ON');
+    wereadToggle?.click();
+    await flush();
+
+    expect(harness.read().disabledAdapters).toEqual(['weread']);
+    expect(wereadToggle?.textContent).toBe('OFF');
+
+    wereadToggle?.click();
+    await flush();
+    expect(harness.read().disabledAdapters).toEqual([]);
+    expect(wereadToggle?.textContent).toBe('ON');
+  });
+
+  it('degrades gracefully to the built-in site list when the tab URL is unavailable', async () => {
+    installChromeSettings();
+    await mount(async () => null);
+
+    expect(root.textContent).toContain('无法读取当前标签页 URL');
+    expect(root.textContent).toContain('未获得标签页读取权限');
+    expect(root.querySelectorAll('.popup-site-row')).toHaveLength(3);
+    expect(root.querySelectorAll('.popup-badge')).toHaveLength(0);
+  });
+
+  it('syncs theme, width, font size, and typewriter speed controls to settings', async () => {
+    const harness = installChromeSettings({ typewriterCharsPerFrame: 0 });
+    await mount(async () => null);
+
+    const speedInput = root.querySelector<HTMLInputElement>('.popup-range');
+    expect(speedInput?.min).toBe('0');
+    expect(speedInput?.max).toBe('12');
+    expect(root.querySelector('.popup-speed-value')?.textContent).toBe('关闭 / 秒出');
+
+    findSegment(root, '.popup-segment[data-theme="light"]')?.click();
+    await flush();
+    expect(harness.read().themeOverride).toBe('light');
+    expect(
+      findSegment(root, '.popup-segment[data-theme="light"]')?.classList.contains('is-active')
+    ).toBe(true);
+
+    findSegment(root, '.popup-segment[data-width="920"]')?.click();
+    await flush();
+    expect(harness.read().chatWidthPx).toBe(920);
+
+    const beforeFont = harness.read().fontSizePx;
+    findSegment(root, 'button[aria-label="增大字号"]')?.click();
+    await flush();
+    expect(harness.read().fontSizePx).toBe(Math.min(18, beforeFont + 1));
+
+    findSegment(root, 'button[aria-label="减小字号"]')?.click();
+    await flush();
+    expect(harness.read().fontSizePx).toBe(beforeFont);
+
+    if (speedInput) {
+      speedInput.value = '7';
+      speedInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+      expect(harness.read().typewriterCharsPerFrame).toBe(7);
+      expect(root.querySelector('.popup-speed-value')?.textContent).toBe('7 字/帧');
+    }
+  });
+
+  it('clamps the font size stepper at the 13px and 18px bounds', async () => {
+    const harness = installChromeSettings({ fontSizePx: 18 });
+    await mount(async () => null);
+
+    const increase = findSegment(root, 'button[aria-label="增大字号"]');
+    expect(increase?.disabled).toBe(true);
+    increase?.click();
+    await flush();
+    expect(harness.read().fontSizePx).toBe(18);
+
+    findSegment(root, 'button[aria-label="减小字号"]')?.click();
+    await flush();
+    expect(harness.read().fontSizePx).toBe(17);
   });
 });

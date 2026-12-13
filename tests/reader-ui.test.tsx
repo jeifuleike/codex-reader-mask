@@ -15,6 +15,7 @@ const SETTINGS_KEY = 'cx_reader_settings_v1';
 
 function installChromeSettings(settings: Partial<ReaderSettings>): {
   emit: (next: Partial<ReaderSettings>) => void;
+  read: () => ReaderSettings;
 } {
   let stored = normalizeSettings(settings);
   const listeners: StorageListener[] = [];
@@ -22,7 +23,12 @@ function installChromeSettings(settings: Partial<ReaderSettings>): {
     storage: {
       local: {
         get: async (key: string) => ({ [key]: stored }),
-        set: async () => {}
+        set: async (values: Record<string, unknown>) => {
+          const next = values[SETTINGS_KEY];
+          if (next && typeof next === 'object') {
+            stored = normalizeSettings(next as ReaderSettings);
+          }
+        }
       },
       onChanged: {
         addListener: (listener: StorageListener) => listeners.push(listener),
@@ -34,6 +40,7 @@ function installChromeSettings(settings: Partial<ReaderSettings>): {
     }
   };
   return {
+    read: () => stored,
     emit: (next) => {
       stored = normalizeSettings({ ...stored, ...next }, stored);
       for (const listener of listeners) {
@@ -447,6 +454,51 @@ describe('ReaderApp UI integration', () => {
     emit({ sidebarCollapsed: false });
     await flush();
     expect(document.documentElement.classList.contains('cx-sidebar-collapsed')).toBe(false);
+  });
+
+  it('toggles the sidebar from the header button and persists the collapse state', async () => {
+    const { read } = installChromeSettings({});
+    const setNativeChapterVisible = vi.fn();
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+
+    const nativeAdapter: SourceAdapter = {
+      id: 'weread',
+      name: 'WeRead',
+      mode: 'reader',
+      match: () => true,
+      start: (emit) => {
+        emitRef.current = emit;
+      },
+      next: () => {},
+      prev: () => {},
+      mountNativeChapterSidebar: () => true,
+      setNativeChapterVisible
+    };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={nativeAdapter} />, root);
+    await flush();
+
+    const toggle = root.querySelector<HTMLButtonElement>('#cx-sidebar-toggle');
+    expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(document.documentElement.classList.contains('cx-sidebar-collapsed')).toBe(false);
+    expect(setNativeChapterVisible).toHaveBeenLastCalledWith(true);
+
+    toggle?.click();
+    await flush();
+    expect(document.documentElement.classList.contains('cx-sidebar-collapsed')).toBe(true);
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(read().sidebarCollapsed).toBe(true);
+    expect(setNativeChapterVisible).toHaveBeenLastCalledWith(false);
+
+    toggle?.click();
+    await flush();
+    expect(document.documentElement.classList.contains('cx-sidebar-collapsed')).toBe(false);
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(read().sidebarCollapsed).toBe(false);
+    expect(setNativeChapterVisible).toHaveBeenLastCalledWith(true);
   });
 
   it('hides the shell only for a disabled adapter while restoring the host title', async () => {

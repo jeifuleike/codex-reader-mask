@@ -1,6 +1,6 @@
 body {
   margin: 0;
-  width: 292px;
+  width: 320px;
   background: #131417;
   color: #e8e9ec;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei",
@@ -97,6 +97,157 @@ body {
 .popup-range {
   width: 110px;
   accent-color: #10a37f;
+}
+
+.popup-card-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #8e929c;
+}
+
+.popup-site-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: #d6d8de;
+}
+
+.popup-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #8e929c;
+  flex-shrink: 0;
+}
+
+.popup-status-dot.is-active {
+  background: #34d399;
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.16);
+}
+
+.popup-site-current {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popup-site-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.popup-site-row {
+  padding-top: 8px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.08);
+}
+
+.popup-site-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.popup-badge {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(16, 163, 127, 0.16);
+  color: #34d399;
+}
+
+.popup-hint {
+  font-size: 11px;
+  color: #8e929c;
+  line-height: 1.5;
+}
+
+.popup-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.popup-field-inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.popup-speed-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.popup-segmented {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.popup-segment {
+  flex: 1;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #8e929c;
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.popup-segment:hover {
+  color: #e8e9ec;
+}
+
+.popup-segment.is-active {
+  background: rgba(16, 163, 127, 0.18);
+  color: #34d399;
+  box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.4);
+}
+
+.popup-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.popup-step-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e8e9ec;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.popup-step-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.popup-step-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.popup-step-value {
+  min-width: 42px;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: #d6d8de;
 }
 
 .popup-shortcuts {

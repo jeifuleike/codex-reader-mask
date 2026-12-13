@@ -63,6 +63,14 @@
   display: flex;
   flex-direction: column;
   user-select: none;
+  overflow: hidden;
+  transition: width 0.22s ease, opacity 0.18s ease, visibility 0s linear 0s;
+}
+
+/* Fixed inner width keeps rows from reflowing while the rail animates shut. */
+.cx-sidebar > * {
+  width: 260px;
+  flex-shrink: 0;
 }
 
 /* Collapsing the sidebar also zeroes the shared width token so the toast stays centered. */
@@ -70,8 +78,13 @@ html.cx-sidebar-collapsed {
   --cx-sidebar-width: 0px;
 }
 
+/* visibility flips after the fade so collapsed controls leave the tab order without a jump. */
 html.cx-sidebar-collapsed .cx-sidebar {
-  display: none;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  border-right-color: transparent;
+  transition: width 0.22s ease, opacity 0.18s ease, visibility 0s linear 0.22s;
 }
 
 .cx-sidebar-top {
@@ -262,6 +275,51 @@ html.cx-sidebar-collapsed .cx-sidebar {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.cx-sidebar-toggle {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cx-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.cx-sidebar-toggle:hover {
+  background: var(--cx-bg-hover);
+  color: var(--cx-text);
+}
+
+.cx-sidebar-glyph {
+  width: 13px;
+  height: 10px;
+  border-top: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  position: relative;
+}
+
+.cx-sidebar-glyph::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-left: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-50%) rotate(45deg);
+  transition: transform 0.2s ease;
+}
+
+.cx-sidebar-glyph.is-collapsed::after {
+  transform: translateY(-50%) rotate(-135deg);
 }
 
 .cx-model-name {

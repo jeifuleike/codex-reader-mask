@@ -255,7 +255,9 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
   const syncNativeSidebarVisibility = useCallback(
     (hidden: boolean, bossOpen: boolean) => {
       if (usesNativeRef.current) {
-        adapter.setNativeChapterVisible?.(!hidden && !bossOpen);
+        adapter.setNativeChapterVisible?.(
+          !hidden && !bossOpen && !settingsRef.current.sidebarCollapsed
+        );
       }
     },
     [adapter]
@@ -530,6 +532,10 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
     });
   }, [syncNativeSidebarVisibility]);
 
+  const handleToggleSidebar = useCallback(() => {
+    updateSettings({ sidebarCollapsed: !settingsRef.current.sidebarCollapsed });
+  }, [updateSettings]);
+
   const handleToggleRaw = useCallback(() => {
     setIsHidden((prev) => !prev);
   }, []);
@@ -613,9 +619,9 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
     document.documentElement.classList.toggle('cx-mask-hidden', hide);
     titleMaskRef.current?.setHidden(hide);
     if (usesNativeSidebar) {
-      adapter.setNativeChapterVisible?.(!hide && !isBossRef.current);
+      adapter.setNativeChapterVisible?.(!hide && !isBossRef.current && !settings.sidebarCollapsed);
     }
-  }, [adapter, shellVisible, usesNativeSidebar]);
+  }, [adapter, settings.sidebarCollapsed, shellVisible, usesNativeSidebar]);
 
   useEffect(() => {
     if (shellVisible) adapter.setNativeChapterMask?.(settings.maskChapters);
@@ -734,7 +740,12 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
         />
 
         <div class="cx-main">
-          <Header onToggleBoss={handleToggleBoss} onToggleRaw={handleToggleRaw} />
+          <Header
+            sidebarCollapsed={sidebarCollapsed}
+            onToggleSidebar={handleToggleSidebar}
+            onToggleBoss={handleToggleBoss}
+            onToggleRaw={handleToggleRaw}
+          />
 
           <div id="cx-chat-scroll" class="cx-chat-scroll" ref={scrollAreaRef}>
             <button
