@@ -1,19 +1,124 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { DEFAULT_SETTINGS, loadSettings, saveSettings } from '../../src/core/storage';
-import type { ReaderSettings } from '../../src/types/adapter';
+import { registerBuiltinAdapters } from '../../src/adapters';
+import {
+  DEFAULT_SETTINGS,
+  SETTINGS_LIMITS,
+  loadSettings,
+  saveSettings
+} from '../../src/core/storage';
+import type { ReaderSettings, ThemeOverride } from '../../src/types/adapter';
 import { UpdatePanel } from './UpdatePanel';
 import './popup.css';
 
-function PopupApp() {
+const registry = registerBuiltinAdapters();
+
+const SITE_LABELS: Record<string, string> = {
+  weread: '微信读书 · 阅读页',
+  'weread-search': '微信读书 · 搜书 / 书架',
+  twitter: 'X / Twitter'
+};
+
+const THEME_OPTIONS: ReadonlyArray<{ value: ThemeOverride; label: string }> = [
+  { value: 'auto', label: '跟随原站' },
+  { value: 'dark', label: '深色' },
+  { value: 'light', label: '浅色' }
+];
+
+const WIDTH_PRESETS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 660, label: '紧凑' },
+  { value: 780, label: '标准' },
+  { value: 920, label: '宽屏' }
+];
+
+function siteLabel(adapterId: string): string {
+  return SITE_LABELS[adapterId] || adapterId;
+}
+
+function resolveActiveSite(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    return registry.resolveAdapter(url)?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Reads the active tab URL only when the browser exposes it; otherwise degrades to null. */
+export async function detectActiveTabUrl(): Promise<string | null> {
+  if (typeof chrome === 'undefined' || typeof chrome.tabs?.query !== 'function') return null;
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const url = tabs?.[0]?.url;
+    return typeof url === 'string' && url.length > 0 ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface PopupAppProps {
+  detectActiveUrl?: () => Promise<string | null>;
+}
+
+export function PopupApp({ detectActiveUrl = detectActiveTabUrl }: PopupAppProps) {
   const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_SETTINGS);
+  const [activeUrl, setActiveUrl] = useState<string | null>(null);
+  const [detected, setDetected] = useState(false);
 
   useEffect(() => {
     void loadSettings().then(setSettings);
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    void detectActiveUrl()
+      .then((url) => {
+        if (cancelled) return;
+        setActiveUrl(url);
+        setDetected(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setActiveUrl(null);
+        setDetected(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [detectActiveUrl]);
+
   const update = (patch: Partial<ReaderSettings>) => {
     void saveSettings(patch).then(setSettings);
+  };
+
+  const activeSiteId = resolveActiveSite(activeUrl);
+  const statusText = !detected
+    ? '正在检测当前标签页…'
+    : activeSiteId
+      ? `已识别：${siteLabel(activeSiteId)}`
+      : activeUrl
+        ? '当前站点暂未内置适配器'
+        : '无法读取当前标签页 URL';
+
+  const speedLabel =
+    settings.typewriterCharsPerFrame === 0
+      ? '关闭 / 秒出'
+      : `${settings.typewriterCharsPerFrame} 字/帧`;
+
+  const setFontSize = (delta: number) => {
+    const next = Math.min(
+      SETTINGS_LIMITS.fontSizePx.max,
+      Math.max(SETTINGS_LIMITS.fontSizePx.min, settings.fontSizePx + delta)
+    );
+    if (next !== settings.fontSizePx) update({ fontSizePx: next });
+  };
+
+  const toggleSite = (adapterId: string) => {
+    const disabled = settings.disabledAdapters;
+    const next = disabled.includes(adapterId)
+      ? disabled.filter((id) => id !== adapterId)
+      : [...disabled, adapterId];
+    update({ disabledAdapters: next });
   };
 
   return (
@@ -54,22 +159,132 @@ function PopupApp() {
             {settings.maskChapters ? 'ON' : 'OFF'}
           </button>
         </div>
+      </div>
+
+      <div class="popup-card">
+        <div class="popup-card-title">当前站点</div>
+        <div class="popup-site-status">
+          <span class={activeSiteId ? 'popup-status-dot is-active' : 'popup-status-dot'} />
+          <span class="popup-site-current">{statusText}</span>
+        </div>
+
+        <div class="popup-site-list">
+          {registry.listAdapters().map((adapter) => {
+            const disabled = settings.disabledAdapters.includes(adapter.id);
+            const isCurrent = adapter.id === activeSiteId;
+            return (
+              <div class="popup-row popup-site-row" data-adapter-id={adapter.id} key={adapter.id}>
+                <div class="popup-site-meta">
+                  <span class="popup-label">{siteLabel(adapter.id)}</span>
+                  {isCurrent && <span class="popup-badge">当前</span>}
+                </div>
+                <button
+                  type="button"
+                  class={disabled ? 'popup-toggle' : 'popup-toggle is-on'}
+                  title={disabled ? '点击在该站点启用伪装外壳' : '点击在该站点停用伪装外壳'}
+                  onClick={() => toggleSite(adapter.id)}
+                >
+                  {disabled ? 'OFF' : 'ON'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {detected && !activeUrl && (
+          <div class="popup-hint">未获得标签页读取权限，可按站点单独启停伪装外壳。</div>
+        )}
+      </div>
+
+      <div class="popup-card">
+        <div class="popup-card-title">排版与显示</div>
 
         <div class="popup-row">
           <div>
             <div class="popup-label">流式速度</div>
-            <div class="popup-sub">{settings.typewriterCharsPerFrame} 字/帧</div>
+            <div class="popup-sub popup-speed-value">{speedLabel}</div>
           </div>
           <input
             type="range"
             class="popup-range"
-            min={1}
+            min={0}
             max={12}
+            step={1}
             value={settings.typewriterCharsPerFrame}
             onInput={(e) =>
               update({ typewriterCharsPerFrame: Number((e.target as HTMLInputElement).value) })
             }
           />
+        </div>
+
+        <div class="popup-field">
+          <div class="popup-label">主题模式</div>
+          <div class="popup-segmented">
+            {THEME_OPTIONS.map((option) => (
+              <button
+                type="button"
+                key={option.value}
+                data-theme={option.value}
+                class={
+                  settings.themeOverride === option.value
+                    ? 'popup-segment is-active'
+                    : 'popup-segment'
+                }
+                aria-pressed={settings.themeOverride === option.value}
+                onClick={() => update({ themeOverride: option.value })}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div class="popup-field popup-field-inline">
+          <div class="popup-label">字号</div>
+          <div class="popup-stepper">
+            <button
+              type="button"
+              class="popup-step-btn"
+              aria-label="减小字号"
+              disabled={settings.fontSizePx <= SETTINGS_LIMITS.fontSizePx.min}
+              onClick={() => setFontSize(-1)}
+            >
+              −
+            </button>
+            <span class="popup-step-value">{settings.fontSizePx}px</span>
+            <button
+              type="button"
+              class="popup-step-btn"
+              aria-label="增大字号"
+              disabled={settings.fontSizePx >= SETTINGS_LIMITS.fontSizePx.max}
+              onClick={() => setFontSize(1)}
+            >
+              +
+            </button>
+          </div>
+        </div>
+
+        <div class="popup-field">
+          <div class="popup-label">正文宽度</div>
+          <div class="popup-segmented">
+            {WIDTH_PRESETS.map((preset) => (
+              <button
+                type="button"
+                key={preset.value}
+                data-width={preset.value}
+                class={
+                  settings.chatWidthPx === preset.value
+                    ? 'popup-segment is-active'
+                    : 'popup-segment'
+                }
+                aria-pressed={settings.chatWidthPx === preset.value}
+                title={`${preset.value}px`}
+                onClick={() => update({ chatWidthPx: preset.value })}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
