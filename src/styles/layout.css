@@ -201,8 +201,23 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   font-size: 12px;
   color: var(--cx-text-muted);
+}
+
+.cx-footer-workspace,
+.cx-footer-status {
+  font-family: var(--cx-font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cx-footer-status {
+  opacity: 0.78;
+  flex-shrink: 0;
 }
 
 .cx-status-dot {

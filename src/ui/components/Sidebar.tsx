@@ -3,7 +3,6 @@ import { createDisguisedTitle } from '../../config/disguise';
 import type { ChapterItem } from '../../types/adapter';
 
 interface SidebarProps {
-  adapterId: string;
   pageCount: number;
   isMaskChapters: boolean;
   usesNativeSidebar: boolean;
@@ -16,7 +15,6 @@ interface SidebarProps {
 }
 
 export function Sidebar({
-  adapterId,
   pageCount,
   isMaskChapters,
   usesNativeSidebar,
@@ -33,7 +31,7 @@ export function Sidebar({
       : [
           {
             index: 0,
-            title: currentChapterTitle || '当前阅读章节',
+            title: currentChapterTitle || '当前上下文',
             active: true,
             synthetic: true
           }
@@ -50,7 +48,7 @@ export function Sidebar({
         <button
           type="button"
           class="cx-new-chat-btn"
-          title="清空本地已记录的阅读页并重新开始当前页"
+          title="清空当前上下文并重新生成 (⌘K / Ctrl+K)"
           onClick={onNewChat}
         >
           <span>+ 新建对话</span>
@@ -60,10 +58,10 @@ export function Sidebar({
         <button
           type="button"
           class="cx-mask-toggle-btn"
-          title="切换左侧章节列表显示真实章节名或伪装技术会话标题"
+          title="切换左侧目录显示原始标题或会话别名"
           onClick={onToggleMask}
         >
-          <span>伪装章节文本</span>
+          <span>会话别名</span>
           <span id="cx-mask-pill" class={isMaskChapters ? 'cx-mask-pill' : 'cx-mask-pill cx-off'}>
             {isMaskChapters ? 'ON' : 'OFF'}
           </span>
@@ -97,12 +95,12 @@ export function Sidebar({
       </div>
 
       <div class="cx-sidebar-footer">
-        <span>
+        <span class="cx-footer-workspace">
           <span class="cx-status-dot" />
-          {adapterId}
+          {isMaskChapters ? 'codex-workspace' : 'workspace'}
         </span>
-        <span id="cx-footer-page">
-          {isMaskChapters ? `ctx ${pageCount}p` : `已读 ${pageCount} 页`}
+        <span id="cx-footer-page" class={isMaskChapters ? 'cx-footer-status' : undefined}>
+          {isMaskChapters ? `sandbox · live · ctx ${pageCount}` : `已读 ${pageCount} 页`}
         </span>
       </div>
     </aside>

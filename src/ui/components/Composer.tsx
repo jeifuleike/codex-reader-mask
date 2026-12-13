@@ -16,8 +16,8 @@ export function Composer({ mode, pagingLocked, onPrev, onNext }: ComposerProps) 
     mode === 'search'
       ? '输入书名或关键词按 Enter 搜索…'
       : mode === 'feed'
-        ? '输入关键词搜贴，或直接按 Enter 加载更多…'
-        : '向 Codex 追问细节…（按 Enter 继续向下生成）';
+        ? '输入关键词检索，或直接按 Enter 继续输出…'
+        : '向 Codex 追问细节…（按 Enter 继续输出）';
 
   const submit = () => {
     const trimmed = text.trim();
@@ -36,7 +36,7 @@ export function Composer({ mode, pagingLocked, onPrev, onNext }: ComposerProps) 
           disabled={pagingLocked}
           onClick={onPrev}
         >
-          ↑ 上一段
+          ↑ 加载更早上下文
         </button>
         <button
           id="cx-next-pill"
@@ -45,7 +45,7 @@ export function Composer({ mode, pagingLocked, onPrev, onNext }: ComposerProps) 
           disabled={pagingLocked}
           onClick={() => onNext()}
         >
-          ↓ 继续生成下文
+          ↓ 继续输出
         </button>
       </div>
 
@@ -67,7 +67,7 @@ export function Composer({ mode, pagingLocked, onPrev, onNext }: ComposerProps) 
             }
           }}
         />
-        <button type="button" class="cx-send-btn" title="继续生成下文" onClick={submit}>
+        <button type="button" class="cx-send-btn" title="继续输出" onClick={submit}>
           ↑
         </button>
       </div>
