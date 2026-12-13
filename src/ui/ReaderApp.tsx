@@ -571,15 +571,9 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
     setUsesNativeSidebar(mountedNative);
 
     // Sync persisted extension settings (including changes from Popup)
-    void loadSettings().then((s) => {
-      setSettings(s);
-      if (mountedNative) adapter.setNativeChapterMask?.(s.maskChapters);
-    });
+    void loadSettings().then(setSettings);
 
-    const stopObserveSettings = observeSettings((s) => {
-      setSettings(s);
-      if (usesNativeRef.current) adapter.setNativeChapterMask?.(s.maskChapters);
-    });
+    const stopObserveSettings = observeSettings(setSettings);
 
     const clearCurrentFeed = () => {
       finishAllStreams();
