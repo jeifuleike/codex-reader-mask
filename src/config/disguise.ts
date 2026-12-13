@@ -26,10 +26,10 @@ export const FAKE_CHAPTER_TITLES: readonly string[] = [
 ];
 
 export const FOLLOWUP_PROMPTS: readonly string[] = [
-  '继续往下展开下一部分细节。',
-  '接着上面的脉络继续分析，不要省略细节。',
-  '这一段后续是怎么演进的？继续补充完整。',
-  '继续生成下文内容。'
+  '继续展开下一部分实现细节。',
+  '沿着上面的思路继续分析，不要省略关键步骤。',
+  '这段逻辑后续是如何演进的？继续补充完整。',
+  '继续输出后续内容。'
 ];
 
 export const INITIAL_PROMPT =

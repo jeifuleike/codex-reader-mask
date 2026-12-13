@@ -14,7 +14,7 @@ export function Header({ onToggleBoss, onToggleRaw }: HeaderProps) {
         <button
           type="button"
           class="cx-header-btn"
-          title="切换代码视图 (Alt+Q)"
+          title="切换 Codex 代码视图 (Alt+Q)"
           onClick={onToggleBoss}
         >
           <span>Diff</span>
@@ -23,7 +23,7 @@ export function Header({ onToggleBoss, onToggleRaw }: HeaderProps) {
         <button
           type="button"
           class="cx-header-btn"
-          title="临时切回原站 (Alt+D)"
+          title="切换原始页面视图 (Alt+D)"
           onClick={onToggleRaw}
         >
           <span>Raw</span>
