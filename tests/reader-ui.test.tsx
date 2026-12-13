@@ -222,6 +222,20 @@ describe('ReaderApp UI integration', () => {
     );
     await flush();
     expect(document.documentElement.classList.contains('cx-mask-hidden')).toBe(true);
+
+    // While the reader is hidden, Cmd/Ctrl+K must not reset the reader or
+    // request a fresh snapshot from the unmodified source page.
+    const afterHide = requestSnapshot.mock.calls.length;
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        ctrlKey: true,
+        code: 'KeyK',
+        bubbles: true,
+        cancelable: true
+      })
+    );
+    await flush();
+    expect(requestSnapshot).toHaveBeenCalledTimes(afterHide);
   });
 
   it('keeps the page when a snapshot returns synchronously after a new-chat reset', async () => {
