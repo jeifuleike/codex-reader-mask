@@ -86,4 +86,10 @@ describe('README.md changelog link', () => {
   it('links to the root CHANGELOG.md', () => {
     expect(readme).toMatch(/\[[^\]]+\]\((?:\.\/)?CHANGELOG\.md\)/);
   });
+
+  it('lists every docs guide in the project tree', () => {
+    for (const doc of ['ADDING_ADAPTER.md', 'GIT_AUTOMATION.md', 'LINEAR_CONTROL_PLANE.md']) {
+      expect(readme, `README docs tree is missing ${doc}`).toContain(doc);
+    }
+  });
 });
