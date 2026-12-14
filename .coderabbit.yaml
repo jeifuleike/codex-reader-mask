@@ -1,0 +1,7 @@
+# CodeRabbit repository configuration
+# Review draft PRs automatically; the local merge gate still blocks merge
+# until a review is terminal and approved.
+reviews:
+  auto_review:
+    enabled: true
+    drafts: true
