@@ -1,11 +1,11 @@
 import { render } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { registerBuiltinAdapters } from '../../src/adapters';
 import {
   DEFAULT_SETTINGS,
   SETTINGS_LIMITS,
-  loadSettings,
-  saveSettings
+  loadSettingsOrThrow,
+  saveSettingsOrThrow
 } from '../../src/core/storage';
 import type { ReaderSettings, ThemeOverride } from '../../src/types/adapter';
 import { UpdatePanel } from './UpdatePanel';
@@ -56,18 +56,43 @@ export async function detectActiveTabUrl(): Promise<string | null> {
   }
 }
 
+const LOAD_SETTINGS_ERROR = '读取设置失败，当前显示默认设置';
+const SAVE_SETTINGS_ERROR = '保存设置失败，已恢复为上次保存的值';
+
 export interface PopupAppProps {
   detectActiveUrl?: () => Promise<string | null>;
+  loadSettingsImpl?: () => Promise<ReaderSettings>;
+  saveSettingsImpl?: (patch: Partial<ReaderSettings>) => Promise<ReaderSettings>;
 }
 
-export function PopupApp({ detectActiveUrl = detectActiveTabUrl }: PopupAppProps) {
+export function PopupApp({
+  detectActiveUrl = detectActiveTabUrl,
+  loadSettingsImpl = loadSettingsOrThrow,
+  saveSettingsImpl = saveSettingsOrThrow
+}: PopupAppProps) {
   const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_SETTINGS);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [activeUrl, setActiveUrl] = useState<string | null>(null);
   const [detected, setDetected] = useState(false);
+  const pendingSettingsRef = useRef<ReaderSettings>(DEFAULT_SETTINGS);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
-    void loadSettings().then(setSettings);
-  }, []);
+    let cancelled = false;
+    void loadSettingsImpl()
+      .then((loaded) => {
+        if (cancelled) return;
+        pendingSettingsRef.current = loaded;
+        setSettings(loaded);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setSettingsError(LOAD_SETTINGS_ERROR);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadSettingsImpl]);
 
   useEffect(() => {
     let cancelled = false;
@@ -87,8 +112,25 @@ export function PopupApp({ detectActiveUrl = detectActiveTabUrl }: PopupAppProps
     };
   }, [detectActiveUrl]);
 
+  const queueUpdate = (apply: (current: ReaderSettings) => Partial<ReaderSettings>) => {
+    saveQueueRef.current = saveQueueRef.current.then(async () => {
+      try {
+        const patch = apply(pendingSettingsRef.current);
+        if (Object.keys(patch).length === 0) return;
+        const next = await saveSettingsImpl(patch);
+        pendingSettingsRef.current = next;
+        setSettings(next);
+        setSettingsError(null);
+      } catch {
+        // Roll the UI back to the last persisted value so it never shows an unsaved change.
+        setSettings(pendingSettingsRef.current);
+        setSettingsError(SAVE_SETTINGS_ERROR);
+      }
+    });
+  };
+
   const update = (patch: Partial<ReaderSettings>) => {
-    void saveSettings(patch).then(setSettings);
+    queueUpdate(() => patch);
   };
 
   const activeSiteId = resolveActiveSite(activeUrl);
@@ -106,19 +148,23 @@ export function PopupApp({ detectActiveUrl = detectActiveTabUrl }: PopupAppProps
       : `${settings.typewriterCharsPerFrame} 字/帧`;
 
   const setFontSize = (delta: number) => {
-    const next = Math.min(
-      SETTINGS_LIMITS.fontSizePx.max,
-      Math.max(SETTINGS_LIMITS.fontSizePx.min, settings.fontSizePx + delta)
-    );
-    if (next !== settings.fontSizePx) update({ fontSizePx: next });
+    queueUpdate((current) => {
+      const next = Math.min(
+        SETTINGS_LIMITS.fontSizePx.max,
+        Math.max(SETTINGS_LIMITS.fontSizePx.min, current.fontSizePx + delta)
+      );
+      return next === current.fontSizePx ? {} : { fontSizePx: next };
+    });
   };
 
   const toggleSite = (adapterId: string) => {
-    const disabled = settings.disabledAdapters;
-    const next = disabled.includes(adapterId)
-      ? disabled.filter((id) => id !== adapterId)
-      : [...disabled, adapterId];
-    update({ disabledAdapters: next });
+    queueUpdate((current) => {
+      const disabled = current.disabledAdapters;
+      const next = disabled.includes(adapterId)
+        ? disabled.filter((id) => id !== adapterId)
+        : [...disabled, adapterId];
+      return { disabledAdapters: next };
+    });
   };
 
   return (
@@ -130,6 +176,12 @@ export function PopupApp({ detectActiveUrl = detectActiveTabUrl }: PopupAppProps
         </div>
         <span class="popup-ver">v3.0</span>
       </div>
+
+      {settingsError ? (
+        <div class="popup-alert popup-settings-error" role="alert">
+          {settingsError}
+        </div>
+      ) : null}
 
       <div class="popup-card">
         <div class="popup-row">
@@ -182,6 +234,7 @@ export function PopupApp({ detectActiveUrl = detectActiveTabUrl }: PopupAppProps
                   type="button"
                   class={disabled ? 'popup-toggle' : 'popup-toggle is-on'}
                   title={disabled ? '点击在该站点启用伪装外壳' : '点击在该站点停用伪装外壳'}
+                  aria-label={`${siteLabel(adapter.id)}：${disabled ? '启用' : '停用'}伪装外壳`}
                   onClick={() => toggleSite(adapter.id)}
                 >
                   {disabled ? 'OFF' : 'ON'}

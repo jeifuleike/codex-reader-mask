@@ -121,21 +121,41 @@ export function saveLocalMaskPref(val: boolean): void {
   }
 }
 
-export async function loadSettings(): Promise<ReaderSettings> {
-  const fallback = normalizeSettings({
+function buildFallbackSettings(): ReaderSettings {
+  return normalizeSettings({
     ...DEFAULT_SETTINGS,
     maskChapters: loadLocalMaskPref()
   });
+}
+
+/** Strict loader for callers (e.g. the popup) that need to surface storage read failures. */
+export async function loadSettingsOrThrow(): Promise<ReaderSettings> {
+  const fallback = buildFallbackSettings();
   if (!hasChromeStorage()) return fallback;
 
+  const result = await chrome.storage.local.get(SETTINGS_KEY);
+  const stored = result?.[SETTINGS_KEY] as Partial<ReaderSettings> | undefined;
+  if (!stored || typeof stored !== 'object') return fallback;
+  return normalizeSettings(stored, fallback);
+}
+
+export async function loadSettings(): Promise<ReaderSettings> {
   try {
-    const result = await chrome.storage.local.get(SETTINGS_KEY);
-    const stored = result?.[SETTINGS_KEY] as Partial<ReaderSettings> | undefined;
-    if (!stored || typeof stored !== 'object') return fallback;
-    return normalizeSettings(stored, fallback);
+    return await loadSettingsOrThrow();
   } catch {
-    return fallback;
+    return buildFallbackSettings();
   }
+}
+
+/** Strict saver for callers (e.g. the popup) that need to surface storage write failures. */
+export async function saveSettingsOrThrow(patch: Partial<ReaderSettings>): Promise<ReaderSettings> {
+  const current = await loadSettingsOrThrow();
+  const next = normalizeSettings({ ...current, ...patch }, current);
+  if (hasChromeStorage()) {
+    await chrome.storage.local.set({ [SETTINGS_KEY]: next });
+  }
+  saveLocalMaskPref(next.maskChapters);
+  return next;
 }
 
 export async function saveSettings(patch: Partial<ReaderSettings>): Promise<ReaderSettings> {

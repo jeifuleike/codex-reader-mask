@@ -1,7 +1,7 @@
 import { render } from 'preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UpdatePanel } from '../entrypoints/popup/UpdatePanel';
-import { PopupApp } from '../entrypoints/popup/main';
+import { PopupApp, type PopupAppProps } from '../entrypoints/popup/main';
 import { normalizeSettings } from '../src/core/storage';
 import type { UpdateStorage } from '../src/core/update-checker';
 import type { ReaderSettings } from '../src/types/adapter';
@@ -14,16 +14,25 @@ const SETTINGS_KEY = 'cx_reader_settings_v1';
 
 interface ChromeSettingsHarness {
   read: () => ReaderSettings;
+  failures: { get: boolean; set: boolean };
 }
 
 /** Minimal chrome.storage.local double that persists what saveSettings writes. */
-function installChromeSettings(initial: Partial<ReaderSettings> = {}): ChromeSettingsHarness {
+function installChromeSettings(
+  initial: Partial<ReaderSettings> = {},
+  failures: { get?: boolean; set?: boolean } = {}
+): ChromeSettingsHarness {
   let stored = normalizeSettings(initial);
+  const failureFlags = { get: Boolean(failures.get), set: Boolean(failures.set) };
   (globalThis as { chrome?: unknown }).chrome = {
     storage: {
       local: {
-        get: async (key: string) => ({ [key]: stored }),
+        get: async (key: string) => {
+          if (failureFlags.get) throw new Error('storage read failed');
+          return { [key]: stored };
+        },
         set: async (values: Record<string, unknown>) => {
+          if (failureFlags.set) throw new Error('storage write failed');
           const next = values[SETTINGS_KEY];
           if (next && typeof next === 'object') stored = normalizeSettings(next as ReaderSettings);
         }
@@ -34,7 +43,7 @@ function installChromeSettings(initial: Partial<ReaderSettings> = {}): ChromeSet
       }
     }
   };
-  return { read: () => stored };
+  return { read: () => stored, failures: failureFlags };
 }
 
 function findSegment(root: HTMLElement, selector: string): HTMLButtonElement | undefined {
@@ -174,7 +183,10 @@ describe('PopupApp control panel', () => {
     vi.restoreAllMocks();
   });
 
-  async function mount(detect: () => Promise<string | null>): Promise<void> {
+  async function mount(
+    detect: () => Promise<string | null>,
+    overrides: Pick<PopupAppProps, 'loadSettingsImpl' | 'saveSettingsImpl'> = {}
+  ): Promise<void> {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => {
@@ -183,7 +195,7 @@ describe('PopupApp control panel', () => {
     );
     root = document.createElement('div');
     document.body.appendChild(root);
-    render(<PopupApp detectActiveUrl={detect} />, root);
+    render(<PopupApp detectActiveUrl={detect} {...overrides} />, root);
     await flush();
   }
 
@@ -276,5 +288,48 @@ describe('PopupApp control panel', () => {
     findSegment(root, 'button[aria-label="减小字号"]')?.click();
     await flush();
     expect(harness.read().fontSizePx).toBe(17);
+  });
+
+  it('surfaces a load failure instead of leaving an unhandled rejection', async () => {
+    installChromeSettings({}, { get: true });
+    await mount(async () => null);
+
+    expect(root.querySelector('.popup-settings-error')?.textContent).toContain('读取设置失败');
+    // Defaults stay rendered so the panel remains usable.
+    expect(root.querySelector('.popup-speed-value')?.textContent).toBe('4 字/帧');
+  });
+
+  it('rolls back the UI and reports a failed save, then keeps the queue usable', async () => {
+    const harness = installChromeSettings({ enabled: true }, { set: true });
+    await mount(async () => null);
+
+    const findEnabledToggle = () =>
+      Array.from(root.querySelectorAll<HTMLButtonElement>('.popup-toggle')).find(
+        (btn) => btn.textContent === 'ON'
+      );
+
+    const toggle = findEnabledToggle();
+    expect(toggle).toBeTruthy();
+    toggle?.click();
+    await flush();
+
+    expect(root.querySelector('.popup-settings-error')?.textContent).toContain('保存设置失败');
+    // The rejected change must not be shown as applied, and storage stays untouched.
+    expect(findEnabledToggle()).toBeTruthy();
+    expect(harness.read().enabled).toBe(true);
+
+    // Recover once storage writes succeed again so the queued chain stays usable.
+    harness.failures.set = false;
+
+    findEnabledToggle()?.click();
+    await flush();
+
+    expect(root.querySelector('.popup-settings-error')).toBeNull();
+    expect(harness.read().enabled).toBe(false);
+    expect(
+      Array.from(root.querySelectorAll<HTMLButtonElement>('.popup-toggle')).some(
+        (btn) => btn.textContent === 'OFF'
+      )
+    ).toBe(true);
   });
 });
