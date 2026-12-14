@@ -1,5 +1,5 @@
 import { render } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { registerBuiltinAdapters } from '../../src/adapters';
 import {
   DEFAULT_SETTINGS,
@@ -64,9 +64,14 @@ export function PopupApp({ detectActiveUrl = detectActiveTabUrl }: PopupAppProps
   const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_SETTINGS);
   const [activeUrl, setActiveUrl] = useState<string | null>(null);
   const [detected, setDetected] = useState(false);
+  const pendingSettingsRef = useRef<ReaderSettings>(DEFAULT_SETTINGS);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
-    void loadSettings().then(setSettings);
+    void loadSettings().then((loaded) => {
+      pendingSettingsRef.current = loaded;
+      setSettings(loaded);
+    });
   }, []);
 
   useEffect(() => {
@@ -87,8 +92,20 @@ export function PopupApp({ detectActiveUrl = detectActiveTabUrl }: PopupAppProps
     };
   }, [detectActiveUrl]);
 
+  const queueUpdate = (apply: (current: ReaderSettings) => Partial<ReaderSettings>) => {
+    saveQueueRef.current = saveQueueRef.current.then(async () => {
+      const patch = apply(pendingSettingsRef.current);
+      if (Object.keys(patch).length === 0) return;
+      const next = await saveSettings(patch);
+      pendingSettingsRef.current = next;
+      setSettings(next);
+    }).catch(() => {
+      // Keep the queue usable if an extension context becomes invalid.
+    });
+  };
+
   const update = (patch: Partial<ReaderSettings>) => {
-    void saveSettings(patch).then(setSettings);
+    queueUpdate(() => patch);
   };
 
   const activeSiteId = resolveActiveSite(activeUrl);
@@ -106,19 +123,23 @@ export function PopupApp({ detectActiveUrl = detectActiveTabUrl }: PopupAppProps
       : `${settings.typewriterCharsPerFrame} 字/帧`;
 
   const setFontSize = (delta: number) => {
-    const next = Math.min(
-      SETTINGS_LIMITS.fontSizePx.max,
-      Math.max(SETTINGS_LIMITS.fontSizePx.min, settings.fontSizePx + delta)
-    );
-    if (next !== settings.fontSizePx) update({ fontSizePx: next });
+    queueUpdate((current) => {
+      const next = Math.min(
+        SETTINGS_LIMITS.fontSizePx.max,
+        Math.max(SETTINGS_LIMITS.fontSizePx.min, current.fontSizePx + delta)
+      );
+      return next === current.fontSizePx ? {} : { fontSizePx: next };
+    });
   };
 
   const toggleSite = (adapterId: string) => {
-    const disabled = settings.disabledAdapters;
-    const next = disabled.includes(adapterId)
-      ? disabled.filter((id) => id !== adapterId)
-      : [...disabled, adapterId];
-    update({ disabledAdapters: next });
+    queueUpdate((current) => {
+      const disabled = current.disabledAdapters;
+      const next = disabled.includes(adapterId)
+        ? disabled.filter((id) => id !== adapterId)
+        : [...disabled, adapterId];
+      return { disabledAdapters: next };
+    });
   };
 
   return (
@@ -182,6 +203,7 @@ export function PopupApp({ detectActiveUrl = detectActiveTabUrl }: PopupAppProps
                   type="button"
                   class={disabled ? 'popup-toggle' : 'popup-toggle is-on'}
                   title={disabled ? '点击在该站点启用伪装外壳' : '点击在该站点停用伪装外壳'}
+                  aria-label={`${siteLabel(adapter.id)}：${disabled ? '启用' : '停用'}伪装外壳`}
                   onClick={() => toggleSite(adapter.id)}
                 >
                   {disabled ? 'OFF' : 'ON'}
