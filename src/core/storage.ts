@@ -151,10 +151,10 @@ export async function loadSettings(): Promise<ReaderSettings> {
 export async function saveSettingsOrThrow(patch: Partial<ReaderSettings>): Promise<ReaderSettings> {
   const current = await loadSettingsOrThrow();
   const next = normalizeSettings({ ...current, ...patch }, current);
-  saveLocalMaskPref(next.maskChapters);
   if (hasChromeStorage()) {
     await chrome.storage.local.set({ [SETTINGS_KEY]: next });
   }
+  saveLocalMaskPref(next.maskChapters);
   return next;
 }
 

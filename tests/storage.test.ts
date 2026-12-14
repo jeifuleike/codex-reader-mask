@@ -188,8 +188,11 @@ describe('chrome.storage persistence', () => {
 
   it('saveSettingsOrThrow rejects so callers can surface write failures', async () => {
     const mock = installFailingChrome({ get: false });
-    await expect(saveSettingsOrThrow({ enabled: false })).rejects.toThrow('storage write failed');
+    await expect(saveSettingsOrThrow({ enabled: false, maskChapters: false })).rejects.toThrow(
+      'storage write failed'
+    );
     expect(mock.storage.local.set).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('cx_reader_mask_chapters_v1')).toBeNull();
   });
 
   it('normalizes settings pushed through the storage change observer', async () => {
