@@ -643,7 +643,8 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
           !!target.closest('[contenteditable="true"]'));
 
       if (e.key === 'Escape' || e.code === 'Escape') {
-        if (e.isComposing) return;
+        // Held-key repeats must not count as additional physical presses.
+        if (e.isComposing || e.repeat) return;
         const now = Date.now();
         if (isBossRef.current) {
           lastEscAt = 0;
@@ -708,11 +709,17 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') triggerAutoBoss();
     };
+    // A new focus cycle starts a new departure, so clear the previous dedupe window.
+    const onFocus = () => {
+      lastTriggerAt = 0;
+    };
 
     window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [handleToggleBoss, settings.autoBossOnBlur]);

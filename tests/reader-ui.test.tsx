@@ -621,6 +621,43 @@ describe('ReaderApp UI integration', () => {
     expect(overlay()?.classList.contains('cx-open')).toBe(false);
   });
 
+  it('ignores held Escape key repeats so one press cannot toggle the overlay repeatedly', async () => {
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('mock-site', emitRef)} />, root);
+    await flush();
+
+    const overlay = () => root.querySelector<HTMLElement>('#cx-boss-overlay');
+    const esc = (init: KeyboardEventInit = {}) =>
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, ...init })
+      );
+
+    // Repeated keydowns from a single held Escape must not open the overlay.
+    esc();
+    esc({ repeat: true });
+    esc({ repeat: true });
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(false);
+
+    // Two physical presses still open it.
+    esc();
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(true);
+
+    // Held repeats must not close it either; only a new physical press does.
+    esc({ repeat: true });
+    esc({ repeat: true });
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(true);
+
+    esc();
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(false);
+  });
+
   it('auto-opens the boss overlay on window blur only when autoBossOnBlur is enabled', async () => {
     const { emit } = installChromeSettings({ autoBossOnBlur: true });
     const setNativeChapterVisible = vi.fn();
@@ -678,5 +715,41 @@ describe('ReaderApp UI integration', () => {
     await flush();
     expect(overlay()?.classList.contains('cx-open')).toBe(true);
     Reflect.deleteProperty(document, 'visibilityState');
+  });
+
+  it('resets auto-open deduplication for each new focus cycle', async () => {
+    installChromeSettings({ autoBossOnBlur: true });
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('mock-site', emitRef)} />, root);
+    await flush();
+
+    const overlay = () => root.querySelector<HTMLElement>('#cx-boss-overlay');
+    const open = () => overlay()?.classList.contains('cx-open') === true;
+    const pressBossKey = () =>
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { altKey: true, code: 'KeyQ', bubbles: true })
+      );
+
+    window.dispatchEvent(new Event('blur'));
+    await flush();
+    expect(open()).toBe(true);
+
+    pressBossKey();
+    await flush();
+    expect(open()).toBe(false);
+
+    // Same departure: a second blur within the 600ms window is deduplicated.
+    window.dispatchEvent(new Event('blur'));
+    await flush();
+    expect(open()).toBe(false);
+
+    // Returning focus starts a new cycle, so the next departure triggers again.
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('blur'));
+    await flush();
+    expect(open()).toBe(true);
   });
 });
