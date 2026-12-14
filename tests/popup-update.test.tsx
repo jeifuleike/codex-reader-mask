@@ -1,7 +1,7 @@
 import { render } from 'preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UpdatePanel } from '../entrypoints/popup/UpdatePanel';
-import { PopupApp } from '../entrypoints/popup/main';
+import { PopupApp, type PopupAppProps } from '../entrypoints/popup/main';
 import { normalizeSettings } from '../src/core/storage';
 import type { UpdateStorage } from '../src/core/update-checker';
 import type { ReaderSettings } from '../src/types/adapter';
@@ -174,7 +174,10 @@ describe('PopupApp control panel', () => {
     vi.restoreAllMocks();
   });
 
-  async function mount(detect: () => Promise<string | null>): Promise<void> {
+  async function mount(
+    detect: () => Promise<string | null>,
+    overrides: Pick<PopupAppProps, 'loadSettingsImpl' | 'saveSettingsImpl'> = {}
+  ): Promise<void> {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => {
@@ -183,7 +186,7 @@ describe('PopupApp control panel', () => {
     );
     root = document.createElement('div');
     document.body.appendChild(root);
-    render(<PopupApp detectActiveUrl={detect} />, root);
+    render(<PopupApp detectActiveUrl={detect} {...overrides} />, root);
     await flush();
   }
 
@@ -276,5 +279,54 @@ describe('PopupApp control panel', () => {
     findSegment(root, 'button[aria-label="减小字号"]')?.click();
     await flush();
     expect(harness.read().fontSizePx).toBe(17);
+  });
+
+  it('surfaces a load failure instead of leaving an unhandled rejection', async () => {
+    installChromeSettings();
+    await mount(async () => null, {
+      loadSettingsImpl: vi.fn(async () => {
+        throw new Error('Extension context invalidated');
+      })
+    });
+
+    expect(root.querySelector('.popup-settings-error')?.textContent).toContain('读取设置失败');
+    // Defaults stay rendered so the panel remains usable.
+    expect(root.querySelector('.popup-speed-value')?.textContent).toBe('4 字/帧');
+  });
+
+  it('rolls back the UI and reports a failed save, then keeps the queue usable', async () => {
+    installChromeSettings({ enabled: true });
+    const saveSettingsImpl = vi
+      .fn<(_: Partial<ReaderSettings>) => Promise<ReaderSettings>>()
+      .mockRejectedValueOnce(new Error('quota exceeded'));
+    await mount(async () => null, { saveSettingsImpl });
+
+    const toggle = Array.from(root.querySelectorAll<HTMLButtonElement>('.popup-toggle')).find(
+      (btn) => btn.textContent === 'ON'
+    );
+    expect(toggle).toBeTruthy();
+    toggle?.click();
+    await flush();
+
+    expect(saveSettingsImpl).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('.popup-settings-error')?.textContent).toContain('保存设置失败');
+    // The rejected change must not be shown as applied.
+    expect(
+      Array.from(root.querySelectorAll<HTMLButtonElement>('.popup-toggle')).some(
+        (btn) => btn.textContent === 'ON'
+      )
+    ).toBe(true);
+
+    saveSettingsImpl.mockImplementationOnce(async (patch) => normalizeSettings(patch));
+    toggle?.click();
+    await flush();
+
+    expect(saveSettingsImpl).toHaveBeenCalledTimes(2);
+    expect(root.querySelector('.popup-settings-error')).toBeNull();
+    expect(
+      Array.from(root.querySelectorAll<HTMLButtonElement>('.popup-toggle')).some(
+        (btn) => btn.textContent === 'OFF'
+      )
+    ).toBe(true);
   });
 });
