@@ -3,10 +3,12 @@ import {
   DEFAULT_SETTINGS,
   isShellEnabled,
   loadSettings,
+  loadSettingsOrThrow,
   normalizeSettings,
   observeSettings,
   resolveTheme,
-  saveSettings
+  saveSettings,
+  saveSettingsOrThrow
 } from '../src/core/storage';
 import type { ReaderSettings } from '../src/types/adapter';
 
@@ -22,6 +24,27 @@ let chromeMock: ChromeMock | null = null;
 function installChrome(stored?: unknown): ChromeMock {
   const get = vi.fn(async (key: string) => (stored === undefined ? {} : { [key]: stored }));
   const set = vi.fn(async () => {});
+  const mock: ChromeMock = {
+    storage: {
+      local: { get, set },
+      onChanged: { addListener: vi.fn(), removeListener: vi.fn() }
+    }
+  };
+  (globalThis as { chrome?: unknown }).chrome = mock;
+  chromeMock = mock;
+  return mock;
+}
+
+function installFailingChrome(failures: { get?: boolean; set?: boolean } = {}): ChromeMock {
+  const failGet = failures.get ?? true;
+  const failSet = failures.set ?? true;
+  const get = vi.fn(async (key: string) => {
+    if (failGet) throw new Error('storage read failed');
+    return {};
+  });
+  const set = vi.fn(async () => {
+    if (failSet) throw new Error('storage write failed');
+  });
   const mock: ChromeMock = {
     storage: {
       local: { get, set },
@@ -144,6 +167,28 @@ describe('chrome.storage persistence', () => {
     const saved = await saveSettings({ typewriterCharsPerFrame: 0, fontSizePx: 99 });
     expect(saved.typewriterCharsPerFrame).toBe(0);
     expect(saved.fontSizePx).toBe(18);
+    expect(mock.storage.local.set).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the tolerant loadSettings fallback when storage reads fail', async () => {
+    installFailingChrome();
+    await expect(loadSettings()).resolves.toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('keeps the tolerant saveSettings fallback when storage writes fail', async () => {
+    installFailingChrome();
+    const saved = await saveSettings({ enabled: false });
+    expect(saved.enabled).toBe(false);
+  });
+
+  it('loadSettingsOrThrow rejects so callers can surface read failures', async () => {
+    installFailingChrome();
+    await expect(loadSettingsOrThrow()).rejects.toThrow('storage read failed');
+  });
+
+  it('saveSettingsOrThrow rejects so callers can surface write failures', async () => {
+    const mock = installFailingChrome({ get: false });
+    await expect(saveSettingsOrThrow({ enabled: false })).rejects.toThrow('storage write failed');
     expect(mock.storage.local.set).toHaveBeenCalledTimes(1);
   });
 

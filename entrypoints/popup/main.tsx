@@ -4,8 +4,8 @@ import { registerBuiltinAdapters } from '../../src/adapters';
 import {
   DEFAULT_SETTINGS,
   SETTINGS_LIMITS,
-  loadSettings,
-  saveSettings
+  loadSettingsOrThrow,
+  saveSettingsOrThrow
 } from '../../src/core/storage';
 import type { ReaderSettings, ThemeOverride } from '../../src/types/adapter';
 import { UpdatePanel } from './UpdatePanel';
@@ -67,8 +67,8 @@ export interface PopupAppProps {
 
 export function PopupApp({
   detectActiveUrl = detectActiveTabUrl,
-  loadSettingsImpl = loadSettings,
-  saveSettingsImpl = saveSettings
+  loadSettingsImpl = loadSettingsOrThrow,
+  saveSettingsImpl = saveSettingsOrThrow
 }: PopupAppProps) {
   const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_SETTINGS);
   const [settingsError, setSettingsError] = useState<string | null>(null);

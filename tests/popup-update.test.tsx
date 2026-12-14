@@ -14,16 +14,25 @@ const SETTINGS_KEY = 'cx_reader_settings_v1';
 
 interface ChromeSettingsHarness {
   read: () => ReaderSettings;
+  failures: { get: boolean; set: boolean };
 }
 
 /** Minimal chrome.storage.local double that persists what saveSettings writes. */
-function installChromeSettings(initial: Partial<ReaderSettings> = {}): ChromeSettingsHarness {
+function installChromeSettings(
+  initial: Partial<ReaderSettings> = {},
+  failures: { get?: boolean; set?: boolean } = {}
+): ChromeSettingsHarness {
   let stored = normalizeSettings(initial);
+  const failureFlags = { get: Boolean(failures.get), set: Boolean(failures.set) };
   (globalThis as { chrome?: unknown }).chrome = {
     storage: {
       local: {
-        get: async (key: string) => ({ [key]: stored }),
+        get: async (key: string) => {
+          if (failureFlags.get) throw new Error('storage read failed');
+          return { [key]: stored };
+        },
         set: async (values: Record<string, unknown>) => {
+          if (failureFlags.set) throw new Error('storage write failed');
           const next = values[SETTINGS_KEY];
           if (next && typeof next === 'object') stored = normalizeSettings(next as ReaderSettings);
         }
@@ -34,7 +43,7 @@ function installChromeSettings(initial: Partial<ReaderSettings> = {}): ChromeSet
       }
     }
   };
-  return { read: () => stored };
+  return { read: () => stored, failures: failureFlags };
 }
 
 function findSegment(root: HTMLElement, selector: string): HTMLButtonElement | undefined {
@@ -282,12 +291,8 @@ describe('PopupApp control panel', () => {
   });
 
   it('surfaces a load failure instead of leaving an unhandled rejection', async () => {
-    installChromeSettings();
-    await mount(async () => null, {
-      loadSettingsImpl: vi.fn(async () => {
-        throw new Error('Extension context invalidated');
-      })
-    });
+    installChromeSettings({}, { get: true });
+    await mount(async () => null);
 
     expect(root.querySelector('.popup-settings-error')?.textContent).toContain('读取设置失败');
     // Defaults stay rendered so the panel remains usable.
@@ -295,34 +300,32 @@ describe('PopupApp control panel', () => {
   });
 
   it('rolls back the UI and reports a failed save, then keeps the queue usable', async () => {
-    installChromeSettings({ enabled: true });
-    const saveSettingsImpl = vi
-      .fn<(_: Partial<ReaderSettings>) => Promise<ReaderSettings>>()
-      .mockRejectedValueOnce(new Error('quota exceeded'));
-    await mount(async () => null, { saveSettingsImpl });
+    const harness = installChromeSettings({ enabled: true }, { set: true });
+    await mount(async () => null);
 
-    const toggle = Array.from(root.querySelectorAll<HTMLButtonElement>('.popup-toggle')).find(
-      (btn) => btn.textContent === 'ON'
-    );
+    const findEnabledToggle = () =>
+      Array.from(root.querySelectorAll<HTMLButtonElement>('.popup-toggle')).find(
+        (btn) => btn.textContent === 'ON'
+      );
+
+    const toggle = findEnabledToggle();
     expect(toggle).toBeTruthy();
     toggle?.click();
     await flush();
 
-    expect(saveSettingsImpl).toHaveBeenCalledTimes(1);
     expect(root.querySelector('.popup-settings-error')?.textContent).toContain('保存设置失败');
-    // The rejected change must not be shown as applied.
-    expect(
-      Array.from(root.querySelectorAll<HTMLButtonElement>('.popup-toggle')).some(
-        (btn) => btn.textContent === 'ON'
-      )
-    ).toBe(true);
+    // The rejected change must not be shown as applied, and storage stays untouched.
+    expect(findEnabledToggle()).toBeTruthy();
+    expect(harness.read().enabled).toBe(true);
 
-    saveSettingsImpl.mockImplementationOnce(async (patch) => normalizeSettings(patch));
-    toggle?.click();
+    // Recover once storage writes succeed again so the queued chain stays usable.
+    harness.failures.set = false;
+
+    findEnabledToggle()?.click();
     await flush();
 
-    expect(saveSettingsImpl).toHaveBeenCalledTimes(2);
     expect(root.querySelector('.popup-settings-error')).toBeNull();
+    expect(harness.read().enabled).toBe(false);
     expect(
       Array.from(root.querySelectorAll<HTMLButtonElement>('.popup-toggle')).some(
         (btn) => btn.textContent === 'OFF'
