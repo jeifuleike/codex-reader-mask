@@ -211,6 +211,21 @@ export function PopupApp({
             {settings.maskChapters ? 'ON' : 'OFF'}
           </button>
         </div>
+
+        <div class="popup-row popup-autoboss-row">
+          <div>
+            <div class="popup-label">失焦自动遮罩</div>
+            <div class="popup-sub">窗口切走时自动拉起老板键</div>
+          </div>
+          <button
+            type="button"
+            aria-label="窗口失焦时自动打开老板键"
+            class={settings.autoBossOnBlur ? 'popup-toggle is-on' : 'popup-toggle'}
+            onClick={() => update({ autoBossOnBlur: !settings.autoBossOnBlur })}
+          >
+            {settings.autoBossOnBlur ? 'ON' : 'OFF'}
+          </button>
+        </div>
       </div>
 
       <div class="popup-card">
@@ -347,6 +362,10 @@ export function PopupApp({
         <div class="popup-row">
           <span>老板键（代码遮罩）</span>
           <span class="popup-kbd">Alt + Q</span>
+        </div>
+        <div class="popup-row">
+          <span>双击 Esc 唤起代码遮罩</span>
+          <span class="popup-kbd">Esc ×2</span>
         </div>
         <div class="popup-row">
           <span>临时切换原站页面</span>

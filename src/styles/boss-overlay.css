@@ -32,6 +32,45 @@
   margin-left: 6px;
 }
 
+.cx-boss-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cx-boss-next {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--cx-border);
+  background: var(--cx-bg-surface);
+  color: var(--cx-text-body);
+  font-family: var(--cx-font-sans);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.cx-boss-next:hover {
+  background: var(--cx-bg-hover);
+  color: var(--cx-text);
+}
+
+.cx-boss-next:focus-visible {
+  outline: 2px solid var(--cx-accent);
+  outline-offset: 1px;
+}
+
+.cx-boss-code-head {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--cx-text-muted);
+}
+
 .cx-boss-body {
   flex: 1;
   overflow-y: auto;

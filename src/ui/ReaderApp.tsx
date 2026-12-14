@@ -627,8 +627,11 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
     if (shellVisible) adapter.setNativeChapterMask?.(settings.maskChapters);
   }, [adapter, settings.maskChapters, shellVisible]);
 
-  // Global shortcuts: Alt+Q (Boss Key), Alt+D (Raw page toggle), Cmd/Ctrl+K (New chat)
+  // Global shortcuts: Alt+Q (Boss Key), Alt+D (Raw page toggle), Cmd/Ctrl+K (New chat), double Esc (Boss Key)
   useEffect(() => {
+    let lastEscAt = 0;
+    const DOUBLE_ESC_WINDOW_MS = 400;
+
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target instanceof Element ? e.target : null;
       const isEditableTarget =
@@ -638,6 +641,27 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           !!target.closest('[contenteditable="true"]'));
+
+      if (e.key === 'Escape' || e.code === 'Escape') {
+        if (e.isComposing) return;
+        const now = Date.now();
+        if (isBossRef.current) {
+          lastEscAt = 0;
+          e.preventDefault();
+          handleToggleBoss();
+          return;
+        }
+        if (now - lastEscAt <= DOUBLE_ESC_WINDOW_MS) {
+          lastEscAt = 0;
+          e.preventDefault();
+          e.stopPropagation();
+          handleToggleBoss();
+          return;
+        }
+        lastEscAt = now;
+        return;
+      }
+
       if (
         (e.metaKey || e.ctrlKey) &&
         !e.altKey &&
@@ -665,6 +689,33 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [handleNewChat, handleToggleBoss, handleToggleRaw]);
+
+  // Optional Boss Key auto-open when the tab loses focus or the page is hidden.
+  useEffect(() => {
+    if (!settings.autoBossOnBlur) return;
+
+    let lastTriggerAt = 0;
+    const triggerAutoBoss = () => {
+      if (isBossRef.current || !shellVisibleRef.current) return;
+      // blur + visibilitychange can fire back to back; debounce so they act as one.
+      const now = Date.now();
+      if (now - lastTriggerAt < 600) return;
+      lastTriggerAt = now;
+      handleToggleBoss();
+    };
+
+    const onBlur = () => triggerAutoBoss();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') triggerAutoBoss();
+    };
+
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [handleToggleBoss, settings.autoBossOnBlur]);
 
   // Edge overscroll auto-load
   useEffect(() => {

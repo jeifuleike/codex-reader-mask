@@ -1,4 +1,5 @@
-import { BOSS_CODE, BOSS_CONSTRAINTS, BOSS_INTRO, BOSS_USER_PROMPT } from '../../config/disguise';
+import { useState } from 'preact/hooks';
+import { BOSS_SCENES, resolveBossScene } from '../../config/disguise';
 
 interface BossOverlayProps {
   open: boolean;
@@ -6,39 +7,64 @@ interface BossOverlayProps {
 }
 
 export function BossOverlay({ open, onClose }: BossOverlayProps) {
+  const [sceneIndex, setSceneIndex] = useState(-1);
+  const [prevOpen, setPrevOpen] = useState(false);
+
+  // Advance to the next scene on each open, adjusted during render so no stale scene paints.
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) setSceneIndex((prev) => (prev + 1) % BOSS_SCENES.length);
+  }
+
+  const scene = resolveBossScene(sceneIndex);
+
   return (
-    <div id="cx-boss-overlay" class={open ? 'cx-open' : ''}>
+    <div id="cx-boss-overlay" class={open ? 'cx-open' : ''} data-scene-id={scene.id}>
       <div class="cx-boss-topbar">
         <div class="cx-header-left">
           <span class="cx-model-name">Codex</span>
           <span class="cx-reasoning-tag">Reasoning</span>
-          <span class="cx-boss-subtitle">高并发重试幂等与退避策略</span>
+          <span class="cx-boss-subtitle">{scene.subtitle}</span>
         </div>
-        <button type="button" class="cx-header-btn" onClick={onClose}>
-          <span>Close</span>
-          <span class="cx-kbd">Alt+Q</span>
-        </button>
+        <div class="cx-boss-actions">
+          <button
+            type="button"
+            class="cx-boss-next"
+            title="切换到下一套技术场景"
+            aria-label="Next Scene"
+            onClick={() => setSceneIndex((prev) => (prev + 1) % BOSS_SCENES.length)}
+          >
+            Next Scene
+          </button>
+          <button type="button" class="cx-header-btn" onClick={onClose}>
+            <span>Close</span>
+            <span class="cx-kbd">Alt+Q</span>
+          </button>
+        </div>
       </div>
 
       <div class="cx-boss-body">
         <div class="cx-boss-container">
           <div class="cx-user-bubble-wrap">
-            <div class="cx-user-bubble">{BOSS_USER_PROMPT}</div>
+            <div class="cx-user-bubble">{scene.userPrompt}</div>
           </div>
 
           <div class="cx-thought-bar">
             <span class="cx-thought-icon">✦</span>
-            <span>Thought for 6s</span>
+            <span>Thought for {scene.thinkingSeconds}s</span>
           </div>
 
           <div class="cx-boss-answer">
-            <p>{BOSS_INTRO}</p>
+            <p>{scene.intro}</p>
+            <div class="cx-boss-code-head">
+              <span>{scene.language}</span>
+            </div>
             <pre class="cx-boss-pre">
-              <code>{BOSS_CODE}</code>
+              <code>{scene.code}</code>
             </pre>
             <h3>关键落地约束</h3>
             <ul>
-              {BOSS_CONSTRAINTS.map((item) => (
+              {scene.constraints.map((item) => (
                 <li key={item}>{item}</li>
               ))}
             </ul>
