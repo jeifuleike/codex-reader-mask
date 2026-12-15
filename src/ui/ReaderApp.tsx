@@ -65,6 +65,14 @@ function isEditableTarget(target: Element | null): boolean {
   );
 }
 
+const INTERACTIVE_CONTROL_SELECTOR =
+  'button, a[href], input, select, textarea, summary, [role="button"], [role="link"], [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
+
+function isInteractiveTarget(target: Element | null): boolean {
+  if (!target) return false;
+  return Boolean(target.closest(INTERACTIVE_CONTROL_SELECTOR));
+}
+
 function estimateContextTokens(pages: readonly PageRecord[], adapter: SourceAdapter): number {
   let chars = 0;
   for (const page of pages) {
@@ -727,6 +735,7 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target instanceof Element ? e.target : null;
       const editableTarget = isEditableTarget(target);
+      const interactiveTarget = isInteractiveTarget(target);
 
       if (e.key === 'Escape' || e.code === 'Escape') {
         // Held-key repeats must not count as additional physical presses.
@@ -769,7 +778,8 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
         !e.isComposing &&
         shellVisibleRef.current &&
         !isBossRef.current &&
-        !editableTarget
+        !editableTarget &&
+        !interactiveTarget
       ) {
         let handled = false;
         if (!e.shiftKey && (e.code === 'KeyJ' || e.code === 'ArrowDown')) {

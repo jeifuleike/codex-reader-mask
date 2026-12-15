@@ -864,6 +864,74 @@ describe('ReaderApp UI integration', () => {
     expect(scrollBy.mock.calls.length).toBe(afterLoad);
   });
 
+  it('leaves Space activation to focused interactive controls while keeping reading-surface shortcuts', async () => {
+    installChromeSettings({ typewriterCharsPerFrame: 0 });
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+    const cardClick = vi.fn();
+    const mockAdapter: SourceAdapter = {
+      ...makeAdapter('mock-site', emitRef),
+      getChapters: () => [
+        { index: 0, title: '第一章', active: true },
+        { index: 1, title: '第二章' }
+      ],
+      selectChapter: vi.fn()
+    };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={mockAdapter} />, root);
+    await flush();
+
+    emitRef.current!([
+      { type: 'p', text: 'Body paragraph' },
+      { type: 'card', title: 'Card title', summary: 'Card body', onClick: cardClick }
+    ]);
+    await flush();
+
+    const scrollArea = root.querySelector<HTMLElement>('#cx-chat-scroll')!;
+    const scrollBy = vi.fn();
+    Object.defineProperty(scrollArea, 'scrollHeight', { configurable: true, value: 2000 });
+    Object.defineProperty(scrollArea, 'clientHeight', { configurable: true, value: 1000 });
+    Object.defineProperty(scrollArea, 'scrollTop', {
+      configurable: true,
+      writable: true,
+      value: 0
+    });
+    scrollArea.scrollBy = scrollBy;
+
+    const interactiveTargets = [
+      root.querySelector<HTMLElement>('.cx-mask-toggle-btn')!,
+      root.querySelector<HTMLElement>('.cx-header-btn span')!,
+      root.querySelector<HTMLElement>('#cx-edge-top')!,
+      root.querySelector<HTMLElement>('.cx-copy-btn')!,
+      root.querySelector<HTMLElement>('#cx-sidebar-toggle')!,
+      root.querySelector<HTMLElement>('.cx-card-title')!
+    ];
+
+    for (const target of interactiveTargets) {
+      const event = new KeyboardEvent('keydown', {
+        key: ' ',
+        code: 'Space',
+        bubbles: true,
+        cancelable: true
+      });
+      target.dispatchEvent(event);
+      expect(scrollBy).not.toHaveBeenCalled();
+    }
+    expect(cardClick).toHaveBeenCalledTimes(1);
+
+    const feed = root.querySelector<HTMLElement>('#cx-chat-feed')!;
+    const feedSpace = new KeyboardEvent('keydown', {
+      key: ' ',
+      code: 'Space',
+      bubbles: true,
+      cancelable: true
+    });
+    feed.dispatchEvent(feedSpace);
+    expect(feedSpace.defaultPrevented).toBe(true);
+    expect(scrollBy).toHaveBeenCalledWith({ top: 450, behavior: 'smooth' });
+  });
+
   it('finishes the active typewriter stream on Space before scrolling', async () => {
     installChromeSettings({ typewriterCharsPerFrame: 1 });
     const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
