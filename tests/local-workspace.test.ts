@@ -955,4 +955,54 @@ describe('cross-workspace full text search', () => {
     );
     expect(await searchInWorkspace(imported.workspace.id, '关键词', 0, { store })).toEqual([]);
   });
+
+  it('allocates a free ID instead of overwriting a renamed workspace that still holds the canonical ID', async () => {
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const manager = new LocalWorkspaceManager({ store, now: () => 500 });
+
+    const first = await manager.importFolderSnapshot([
+      createFolderFile('Books/a.md', '# A\nstale-token')
+    ]);
+    expect(first.workspace.id).toBe('snapshot:Books');
+
+    const renamed = await manager.importFolderSnapshot(
+      [createFolderFile('Books/a.md', '# A\nstale-token')],
+      { workspaceId: first.workspace.id, name: 'Renamed' }
+    );
+    expect(renamed.workspace.id).toBe('snapshot:Books');
+    expect(renamed.workspace.name).toBe('Renamed');
+
+    const second = await manager.importFolderSnapshot([
+      createFolderFile('Books/b.md', '# B\nfresh-token')
+    ]);
+    expect(second.workspace.id).not.toBe('snapshot:Books');
+    expect(second.workspace.tree.map((entry) => entry.name)).toEqual(['b.md']);
+    expect(
+      await searchInWorkspace(second.workspace.id, 'stale-token', undefined, { store })
+    ).toEqual([]);
+    expect(
+      (await searchInWorkspace(renamed.workspace.id, 'stale-token', undefined, { store })).map(
+        (item) => item.relativePath
+      )
+    ).toEqual(['a.md']);
+  });
+
+  it('serializes overlapping imports for the same workspace so stored files match workspace.tree', async () => {
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const manager = new LocalWorkspaceManager({ store, now: () => 600 });
+
+    const [first, second] = await Promise.all([
+      manager.importFolderSnapshot([createFolderFile('Books/a.md', '# A\nalpha')]),
+      manager.importFolderSnapshot([createFolderFile('Books/b.md', '# B\nbeta')])
+    ]);
+
+    expect(first.workspace.id).toBe('snapshot:Books');
+    expect(second.workspace.id).toBe('snapshot:Books');
+    const savedWorkspace = await store.getWorkspace('snapshot:Books');
+    expect(savedWorkspace).not.toBeNull();
+    const treePaths = flattenWorkspaceFiles(savedWorkspace?.tree ?? []);
+    const storedPaths = (await store.listFiles('snapshot:Books')).map((file) => file.relativePath);
+    expect(storedPaths).toEqual(treePaths);
+    expect(treePaths).toEqual(['b.md']);
+  });
 });

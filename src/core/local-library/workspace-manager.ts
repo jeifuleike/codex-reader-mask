@@ -74,6 +74,27 @@ interface PermissionCapableHandle {
 }
 
 const READ_PERMISSION_DESCRIPTOR = { mode: 'read' as const };
+const storeSyncQueues = new WeakMap<LocalLibraryStore, Promise<void>>();
+
+async function withStoreSyncLock<T>(store: LocalLibraryStore, task: () => Promise<T>): Promise<T> {
+  const previous = storeSyncQueues.get(store) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => current);
+  storeSyncQueues.set(store, tail);
+
+  await previous;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (storeSyncQueues.get(store) === tail) {
+      storeSyncQueues.delete(store);
+    }
+  }
+}
 
 export function makeWorkspaceId(syncMode: LocalSyncMode, name: string): string {
   return `${syncMode === 'live-handle' ? 'live' : 'snapshot'}:${name}`;
@@ -215,7 +236,7 @@ export class LocalWorkspaceManager {
     }
     const canonical = makeWorkspaceId(syncMode, name);
     const occupied = await this.store.getWorkspace(canonical);
-    if (!occupied || isCompatibleFolderWorkspace(occupied, syncMode)) return canonical;
+    if (!occupied) return canonical;
     let suffix = 2;
     while (suffix < 1000) {
       const candidate = `${canonical}~${suffix}`;
@@ -248,160 +269,167 @@ export class LocalWorkspaceManager {
       syncMode: LocalSyncMode;
       name: string;
       workspaceId?: string;
-      previous?: LocalWorkspaceRecord | null;
       dirHandle?: FileSystemDirectoryHandle;
       onProgress?: WorkspaceProgressCallback;
     }
   ): Promise<WorkspaceSyncResult> {
-    const resolvedPrevious =
-      params.previous ??
-      (await this.resolveWorkspace(params.syncMode, params.name, params.workspaceId));
-    const existingWorkspace = isCompatibleFolderWorkspace(resolvedPrevious, params.syncMode)
-      ? resolvedPrevious
-      : null;
-    let workspaceId = existingWorkspace?.id;
-    if (!workspaceId) {
-      workspaceId = await this.allocateWorkspaceId(
-        params.workspaceId,
+    return withStoreSyncLock(this.store, async () => {
+      const resolvedPrevious = await this.resolveWorkspace(
         params.syncMode,
-        params.name
+        params.name,
+        params.workspaceId
       );
-    }
-
-    const existingFiles = existingWorkspace ? await this.store.listFiles(existingWorkspace.id) : [];
-    const existingByPath = new Map(existingFiles.map((file) => [file.relativePath, file]));
-
-    const files: LocalFileRecord[] = [];
-    const added: string[] = [];
-    const updated: string[] = [];
-    const unchanged: string[] = [];
-    const removed: string[] = [];
-    const readErrors: FolderSkipRecord[] = [];
-    const total = scanned.files.length;
-    let processed = 0;
-
-    const report = (currentPath: string) => {
-      processed += 1;
-      params.onProgress?.({ processed, total, currentPath });
-    };
-
-    for (const entry of scanned.files) {
-      let parsed: ParsedLocalFile;
-      try {
-        parsed = await parseLocalFile(entry.file, entry.name);
-      } catch {
-        readErrors.push({ relativePath: entry.relativePath, reason: 'read-error' });
-        report(entry.relativePath);
-        continue;
+      const existingWorkspace = isCompatibleFolderWorkspace(resolvedPrevious, params.syncMode)
+        ? resolvedPrevious
+        : null;
+      let workspaceId = existingWorkspace?.id;
+      if (!workspaceId) {
+        workspaceId = await this.allocateWorkspaceId(
+          params.workspaceId,
+          params.syncMode,
+          params.name
+        );
       }
 
-      const existing = existingByPath.get(entry.relativePath);
-      if (existing && existing.contentHash === parsed.contentHash) {
-        unchanged.push(entry.relativePath);
-        files.push(existing);
+      const existingFiles = existingWorkspace
+        ? await this.store.listFiles(existingWorkspace.id)
+        : [];
+      const existingByPath = new Map(existingFiles.map((file) => [file.relativePath, file]));
+
+      const files: LocalFileRecord[] = [];
+      const added: string[] = [];
+      const updated: string[] = [];
+      const unchanged: string[] = [];
+      const removed: string[] = [];
+      const readErrors: FolderSkipRecord[] = [];
+      const total = scanned.files.length;
+      let processed = 0;
+
+      const report = (currentPath: string) => {
+        processed += 1;
+        params.onProgress?.({ processed, total, currentPath });
+      };
+
+      for (const entry of scanned.files) {
+        let parsed: ParsedLocalFile;
+        try {
+          parsed = await parseLocalFile(entry.file, entry.name);
+        } catch {
+          readErrors.push({ relativePath: entry.relativePath, reason: 'read-error' });
+          report(entry.relativePath);
+          continue;
+        }
+
+        const existing = existingByPath.get(entry.relativePath);
+        if (existing && existing.contentHash === parsed.contentHash) {
+          unchanged.push(entry.relativePath);
+          files.push(existing);
+          report(entry.relativePath);
+          continue;
+        }
+
+        const record: LocalFileRecord = {
+          id: existing?.id ?? makeFileId(workspaceId, entry.relativePath),
+          workspaceId,
+          relativePath: entry.relativePath,
+          name: entry.name,
+          ...(parsed.doc.title ? { title: parsed.doc.title } : {}),
+          chapters: parsed.doc.chapters,
+          contentHash: parsed.contentHash,
+          charCount: parsed.doc.charCount,
+          currentChapterIndex: existing?.currentChapterIndex ?? 0,
+          currentPageIndex: existing?.currentPageIndex ?? 0,
+          updatedAt: this.now()
+        };
+        const saved = await this.store.saveFile(record, {
+          applyHashProgress: true,
+          preserveLatestProgress: true
+        });
+        files.push(saved);
+        if (existing) {
+          updated.push(entry.relativePath);
+        } else {
+          added.push(entry.relativePath);
+        }
         report(entry.relativePath);
-        continue;
       }
 
-      const record: LocalFileRecord = {
-        id: existing?.id ?? makeFileId(workspaceId, entry.relativePath),
-        workspaceId,
-        relativePath: entry.relativePath,
-        name: entry.name,
-        ...(parsed.doc.title ? { title: parsed.doc.title } : {}),
-        chapters: parsed.doc.chapters,
-        contentHash: parsed.contentHash,
-        charCount: parsed.doc.charCount,
-        currentChapterIndex: existing?.currentChapterIndex ?? 0,
-        currentPageIndex: existing?.currentPageIndex ?? 0,
+      const rootScanFailed =
+        scanned.skipped.some(
+          (item) => item.reason === 'read-error' && item.isRootFailure === true
+        ) &&
+        scanned.files.length === 0 &&
+        scanned.tree.length === 0;
+      const failedScanPaths = [
+        ...scanned.skipped
+          .filter((item) => item.reason === 'read-error')
+          .map((item) => item.relativePath),
+        ...readErrors.map((item) => item.relativePath)
+      ];
+      const isCoveredByFailedPath = (relativePath: string): boolean => {
+        if (rootScanFailed) return true;
+        return failedScanPaths.some(
+          (failedPath) =>
+            failedPath.length > 0 &&
+            (relativePath === failedPath || relativePath.startsWith(`${failedPath}/`))
+        );
+      };
+
+      const presentPaths = new Set([
+        ...scanned.files.map((entry) => entry.relativePath),
+        ...readErrors.map((item) => item.relativePath)
+      ]);
+      for (const existing of existingFiles) {
+        if (presentPaths.has(existing.relativePath)) continue;
+        if (isCoveredByFailedPath(existing.relativePath)) continue;
+        await this.store.deleteFile(workspaceId, existing.relativePath);
+        removed.push(existing.relativePath);
+      }
+
+      const existingTreeEntries = existingWorkspace?.tree ?? [];
+      const mergedTree = mergePreservedTreeEntries(
+        scanned.tree,
+        existingTreeEntries,
+        isCoveredByFailedPath
+      );
+
+      const flattened = flattenWorkspaceFiles(mergedTree);
+      const previousActive = existingWorkspace?.lastActiveFilePath;
+      const lastActiveFilePath =
+        previousActive && flattened.includes(previousActive)
+          ? previousActive
+          : (flattened[0] ?? undefined);
+      const dirHandle =
+        params.syncMode === 'live-handle'
+          ? (params.dirHandle ?? existingWorkspace?.dirHandle)
+          : undefined;
+
+      const workspace: LocalWorkspaceRecord = {
+        id: workspaceId,
+        name: params.name,
+        kind: 'folder',
+        syncMode: params.syncMode,
+        ...(dirHandle ? { dirHandle } : {}),
+        tree: mergedTree,
+        ...(lastActiveFilePath ? { lastActiveFilePath } : {}),
         updatedAt: this.now()
       };
-      const saved = await this.store.saveFile(record, {
-        applyHashProgress: true,
-        preserveLatestProgress: true
-      });
-      files.push(saved);
-      if (existing) {
-        updated.push(entry.relativePath);
-      } else {
-        added.push(entry.relativePath);
-      }
-      report(entry.relativePath);
-    }
+      const savedWorkspace = await this.store.saveWorkspace(workspace);
 
-    const rootScanFailed =
-      scanned.skipped.some((item) => item.reason === 'read-error' && item.isRootFailure === true) &&
-      scanned.files.length === 0 &&
-      scanned.tree.length === 0;
-    const failedScanPaths = [
-      ...scanned.skipped
-        .filter((item) => item.reason === 'read-error')
-        .map((item) => item.relativePath),
-      ...readErrors.map((item) => item.relativePath)
-    ];
-    const isCoveredByFailedPath = (relativePath: string): boolean => {
-      if (rootScanFailed) return true;
-      return failedScanPaths.some(
-        (failedPath) =>
-          failedPath.length > 0 &&
-          (relativePath === failedPath || relativePath.startsWith(`${failedPath}/`))
+      const skipped = [...scanned.skipped, ...readErrors].sort((a, b) =>
+        a.relativePath.localeCompare(b.relativePath)
       );
-    };
 
-    const presentPaths = new Set([
-      ...scanned.files.map((entry) => entry.relativePath),
-      ...readErrors.map((item) => item.relativePath)
-    ]);
-    for (const existing of existingFiles) {
-      if (presentPaths.has(existing.relativePath)) continue;
-      if (isCoveredByFailedPath(existing.relativePath)) continue;
-      await this.store.deleteFile(workspaceId, existing.relativePath);
-      removed.push(existing.relativePath);
-    }
-
-    const existingTreeEntries = existingWorkspace?.tree ?? [];
-    const mergedTree = mergePreservedTreeEntries(
-      scanned.tree,
-      existingTreeEntries,
-      isCoveredByFailedPath
-    );
-
-    const flattened = flattenWorkspaceFiles(mergedTree);
-    const previousActive = existingWorkspace?.lastActiveFilePath;
-    const lastActiveFilePath =
-      previousActive && flattened.includes(previousActive)
-        ? previousActive
-        : (flattened[0] ?? undefined);
-    const dirHandle =
-      params.syncMode === 'live-handle'
-        ? (params.dirHandle ?? existingWorkspace?.dirHandle)
-        : undefined;
-
-    const workspace: LocalWorkspaceRecord = {
-      id: workspaceId,
-      name: params.name,
-      kind: 'folder',
-      syncMode: params.syncMode,
-      ...(dirHandle ? { dirHandle } : {}),
-      tree: mergedTree,
-      ...(lastActiveFilePath ? { lastActiveFilePath } : {}),
-      updatedAt: this.now()
-    };
-    const savedWorkspace = await this.store.saveWorkspace(workspace);
-
-    const skipped = [...scanned.skipped, ...readErrors].sort((a, b) =>
-      a.relativePath.localeCompare(b.relativePath)
-    );
-
-    return {
-      workspace: savedWorkspace,
-      files,
-      skipped,
-      added,
-      updated,
-      unchanged,
-      removed
-    };
+      return {
+        workspace: savedWorkspace,
+        files,
+        skipped,
+        added,
+        updated,
+        unchanged,
+        removed
+      };
+    });
   }
 
   async importScannedFolder(
@@ -472,7 +500,6 @@ export class LocalWorkspaceManager {
         syncMode: 'live-handle',
         name: workspace.name,
         workspaceId: workspace.id,
-        previous: workspace,
         dirHandle: workspace.dirHandle,
         onProgress: options.onProgress
       });
