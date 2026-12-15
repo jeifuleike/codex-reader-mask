@@ -158,6 +158,10 @@
   margin-bottom: 0;
 }
 
+.cx-assistant-content .cx-list-continuation p {
+  margin-bottom: 0;
+}
+
 .cx-card {
   border: 1px solid var(--cx-border);
   background: var(--cx-bg-surface);

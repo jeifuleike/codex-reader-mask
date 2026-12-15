@@ -11,6 +11,26 @@ export interface MediaItem {
 export interface TextBlock {
   type: 'h' | 'p';
   text: string;
+  level?: 1 | 2 | 3;
+}
+
+export interface CodeBlock {
+  type: 'code';
+  lang?: string;
+  code: string;
+}
+
+export interface QuoteBlock {
+  type: 'quote';
+  text: string;
+}
+
+export interface ListBlock {
+  type: 'list';
+  ordered?: boolean;
+  /** True when this block continues the final item of the preceding list block. */
+  continuation?: boolean;
+  items: string[];
 }
 
 export interface CardBlock {
@@ -23,7 +43,7 @@ export interface CardBlock {
   onClick?: () => void;
 }
 
-export type ContentBlock = TextBlock | CardBlock;
+export type ContentBlock = TextBlock | CardBlock | CodeBlock | QuoteBlock | ListBlock;
 
 export interface ChapterItem {
   index: number;

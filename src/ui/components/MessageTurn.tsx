@@ -12,17 +12,28 @@ interface MessageTurnProps {
 }
 
 function blocksToPlainText(blocks: readonly ContentBlock[]): string {
-  return blocks
-    .map((block) => {
-      if (block.type === 'card') {
-        return [block.title, block.meta, block.summary]
-          .filter((part): part is string => Boolean(part?.trim()))
-          .join('\n');
-      }
-      return block.text;
-    })
-    .filter((part) => part.trim().length > 0)
-    .join('\n\n');
+  const parts: string[] = [];
+  for (const block of blocks) {
+    let text: string;
+    if (block.type === 'card') {
+      text = [block.title, block.meta, block.summary]
+        .filter((part): part is string => Boolean(part?.trim()))
+        .join('\n');
+    } else if (block.type === 'code') {
+      text = block.code;
+    } else if (block.type === 'list') {
+      text = block.items.join(block.continuation ? '' : '\n');
+    } else {
+      text = block.text;
+    }
+    if (text.trim().length === 0) continue;
+    if (block.type === 'list' && block.continuation && parts.length > 0) {
+      parts[parts.length - 1] += text;
+    } else {
+      parts.push(text);
+    }
+  }
+  return parts.join('\n\n');
 }
 
 async function copyToClipboard(text: string): Promise<boolean> {
@@ -66,10 +77,16 @@ export function MessageTurn({
 }: MessageTurnProps) {
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hasCards = useMemo(() => record.blocks.some((b) => b.type === 'card'), [record.blocks]);
+  const hasRichBlocks = useMemo(
+    () => record.blocks.some((b) => b.type !== 'h' && b.type !== 'p'),
+    [record.blocks]
+  );
   const textBlocks = useMemo(
-    () => (hasCards ? [] : (record.blocks as TextBlock[])),
-    [hasCards, record.blocks]
+    () =>
+      hasRichBlocks
+        ? []
+        : record.blocks.filter((b): b is TextBlock => b.type === 'h' || b.type === 'p'),
+    [hasRichBlocks, record.blocks]
   );
 
   const registerCb = useMemo(() => {
@@ -79,7 +96,7 @@ export function MessageTurn({
 
   const renderedSlices = useTypewriter(
     textBlocks,
-    record.animate && !hasCards,
+    record.animate && !hasRichBlocks,
     charsPerFrame,
     registerCb
   );
@@ -149,10 +166,43 @@ export function MessageTurn({
         )}
 
         <div class="cx-assistant-content">
-          {hasCards
+          {hasRichBlocks
             ? record.blocks.map((block, idx) => {
                 if (block.type === 'card') {
                   return <ContentCard key={`${record.sig}-c-${idx}`} block={block} />;
+                }
+                if (block.type === 'code') {
+                  return (
+                    <pre key={`${record.sig}-code-${idx}`} data-lang={block.lang || undefined}>
+                      <code>{block.code}</code>
+                    </pre>
+                  );
+                }
+                if (block.type === 'quote') {
+                  return <blockquote key={`${record.sig}-q-${idx}`}>{block.text}</blockquote>;
+                }
+                if (block.type === 'list') {
+                  if (block.continuation) {
+                    return (
+                      <div
+                        key={`${record.sig}-lc-${idx}`}
+                        class="cx-list-continuation"
+                        data-continuation="true"
+                      >
+                        {block.items.map((item, itemIdx) => (
+                          <p key={`${record.sig}-lcp-${idx}-${itemIdx}`}>{item}</p>
+                        ))}
+                      </div>
+                    );
+                  }
+                  const items = block.items.map((item, itemIdx) => (
+                    <li key={`${record.sig}-li-${idx}-${itemIdx}`}>{item}</li>
+                  ));
+                  return block.ordered ? (
+                    <ol key={`${record.sig}-ol-${idx}`}>{items}</ol>
+                  ) : (
+                    <ul key={`${record.sig}-ul-${idx}`}>{items}</ul>
+                  );
                 }
                 if (block.type === 'h') {
                   return <h3 key={`${record.sig}-h-${idx}`}>{block.text}</h3>;
