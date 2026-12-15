@@ -312,10 +312,25 @@ export class LocalLibraryStore {
     await this.dbOperation(
       () => this.idbPut(FILE_STORE, next),
       () => {
+        this.assertMemoryFileUnique(next);
         this.files.set(next.id, cloneValue(next));
       }
     );
     return next;
+  }
+
+  private assertMemoryFileUnique(file: LocalFileRecord): void {
+    for (const existing of this.files.values()) {
+      if (
+        existing.id !== file.id &&
+        existing.workspaceId === file.workspaceId &&
+        existing.relativePath === file.relativePath
+      ) {
+        const error = new Error(`File already exists at ${file.workspaceId}/${file.relativePath}`);
+        error.name = 'ConstraintError';
+        throw error;
+      }
+    }
   }
 
   private findMemoryFile(workspaceId: string, relativePath: string): LocalFileRecord | undefined {

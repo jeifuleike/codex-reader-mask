@@ -392,6 +392,18 @@ describe('searchInBook', () => {
     expect(longResults[0].snippet).toContain('x');
     expect(longResults[0].snippet).not.toBe('…');
   });
+
+  it('preserves context-sensitive lowercase matching for both query directions', () => {
+    const upperDoc = makeFile('ws', 'sigma-upper.txt', parseTxt('ΟΣ'));
+    expect(searchInBook(upperDoc, 'ος')).toEqual([
+      expect.objectContaining({ matchStart: 0, matchEnd: 2, snippet: 'ΟΣ' })
+    ]);
+
+    const lowerDoc = makeFile('ws', 'sigma-lower.txt', parseTxt('ος'));
+    expect(searchInBook(lowerDoc, 'ΟΣ')).toEqual([
+      expect.objectContaining({ matchStart: 0, matchEnd: 2, snippet: 'ος' })
+    ]);
+  });
 });
 
 describe('LocalLibraryStore memory fallback', () => {
@@ -463,6 +475,30 @@ describe('LocalLibraryStore memory fallback', () => {
     await store.deleteFile('ws', 'a.txt');
     expect(await store.getFile('ws', 'a.txt')).toBeNull();
     expect(await store.getFileById('custom')).toBeNull();
+  });
+
+  it('rejects memory saves that collide on workspace and relative path', async () => {
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const original = { ...makeFile('ws', 'a.txt', parseMarkdown('## A\nhello')), id: 'custom' };
+    await store.saveFile(original);
+
+    const conflicting = makeFile('ws', 'a.txt', parseMarkdown('## A\nworld'));
+    await expect(store.saveFile(conflicting)).rejects.toMatchObject({ name: 'ConstraintError' });
+
+    expect(await store.getFile('ws', 'a.txt')).toMatchObject({
+      id: 'custom',
+      relativePath: 'a.txt'
+    });
+    expect((await store.searchFile('ws', 'a.txt', 'hello')).length).toBe(1);
+    expect(await store.searchFile('ws', 'a.txt', 'world')).toEqual([]);
+    expect((await store.listFiles('ws')).length).toBe(1);
+
+    const updated = await store.saveFile({ ...original, id: 'custom' });
+    expect(updated.id).toBe('custom');
+
+    await store.deleteFile('ws', 'a.txt');
+    expect(await store.getFile('ws', 'a.txt')).toBeNull();
+    expect(await store.getFileById(makeFileId('ws', 'a.txt'))).toBeNull();
   });
 
   it('clamps restored progress to the receiving file pages before persisting', async () => {

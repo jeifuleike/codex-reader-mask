@@ -52,7 +52,7 @@ interface LoweredText {
 }
 
 function lowerCaseForSearch(text: string): LoweredText {
-  let lowered = '';
+  const lowered = text.toLowerCase();
   const starts: number[] = [];
   const ends: number[] = [];
   let index = 0;
@@ -64,8 +64,15 @@ function lowerCaseForSearch(text: string): LoweredText {
       starts.push(index);
       ends.push(index + char.length);
     }
-    lowered += lower;
     index += char.length;
+  }
+  if (starts.length !== lowered.length) {
+    starts.length = 0;
+    ends.length = 0;
+    for (let i = 0; i < lowered.length; i += 1) {
+      starts.push(i);
+      ends.push(i + 1);
+    }
   }
   return { text: lowered, starts, ends };
 }
