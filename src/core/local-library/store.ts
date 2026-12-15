@@ -299,14 +299,6 @@ export class LocalLibraryStore {
         next.currentPageIndex
       );
       next = { ...next, ...position };
-      await this.saveProgressByHash({
-        contentHash: next.contentHash,
-        workspaceId: next.workspaceId,
-        relativePath: next.relativePath,
-        currentChapterIndex: position.currentChapterIndex,
-        currentPageIndex: position.currentPageIndex,
-        updatedAt: next.updatedAt
-      });
     }
 
     await this.dbOperation(
@@ -316,6 +308,17 @@ export class LocalLibraryStore {
         this.files.set(next.id, cloneValue(next));
       }
     );
+
+    if (applyHashProgress && next.contentHash) {
+      await this.saveProgressByHash({
+        contentHash: next.contentHash,
+        workspaceId: next.workspaceId,
+        relativePath: next.relativePath,
+        currentChapterIndex: next.currentChapterIndex,
+        currentPageIndex: next.currentPageIndex,
+        updatedAt: next.updatedAt
+      });
+    }
     return next;
   }
 

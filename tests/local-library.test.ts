@@ -501,6 +501,37 @@ describe('LocalLibraryStore memory fallback', () => {
     expect(await store.getFileById(makeFileId('ws', 'a.txt'))).toBeNull();
   });
 
+  it('does not overwrite hash progress when a duplicate-path save is rejected', async () => {
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const doc = parseMarkdown('## A\none\n\n## B\ntwo\n\n## C\nthree');
+    const original = {
+      ...makeFile('ws', 'a.md', doc),
+      id: 'custom',
+      currentChapterIndex: 1,
+      currentPageIndex: 0
+    };
+    await store.saveFile(original);
+
+    const duplicate = {
+      ...makeFile('ws', 'a.md', doc),
+      id: 'other',
+      currentChapterIndex: 2,
+      currentPageIndex: 0
+    };
+    await expect(store.saveFile(duplicate)).rejects.toMatchObject({ name: 'ConstraintError' });
+
+    expect(await store.getProgressByHash(original.contentHash)).toMatchObject({
+      currentChapterIndex: 1,
+      currentPageIndex: 0
+    });
+    const restored = await store.restoreProgressForFile('ws', 'a.md');
+    expect(restored).toMatchObject({
+      id: 'custom',
+      currentChapterIndex: 1,
+      currentPageIndex: 0
+    });
+  });
+
   it('clamps restored progress to the receiving file pages before persisting', async () => {
     const store = createLocalLibraryStore({ indexedDB: null });
     const doc = parseMarkdown('x'.repeat(1600));
