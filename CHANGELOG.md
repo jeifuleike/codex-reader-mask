@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 新增纯原生零依赖 EPUB 解析器：基于浏览器 / Node 原生 `DecompressionStream('deflate-raw')` 解析 ZIP 中央目录并支持 Stored（0）与 Deflate（8）条目，读取 `META-INF/container.xml` 定位 OPF，解析书名、manifest 与 spine 阅读顺序；章节标题优先取 `toc.ncx` / EPUB3 `nav.xhtml`，回退到章节 XHTML 的 `<h1>` / `<h2>` / `<title>`，正文以纯文本 `ContentBlock[]` 安全提取并复用 TXT 分页逻辑；新增统一入口 `parseLocalBookFile` 按后缀分发 TXT / Markdown / EPUB，并对损坏压缩包抛出中文错误提示。
 - 键盘流阅读操控：正文区支持 `J` / `ArrowDown` 与 `K` / `ArrowUp` 平滑翻屏 45%，到底自动触发下一段；`Space` 可秒出当前打字机段落或向下翻屏，`Shift + Space` 向上翻屏；`[` / `]` 在有章节目录时切换上一章 / 下一章。焦点位于输入框 / 可编辑区域或老板键 / 原站态开启时自动屏蔽。
 - 侧边栏底部的阅读进度伪装为 Token Context 指标：根据已加载页面字数与页数（并参考原站可解析的页码进度）动态显示 `ctx 14.2k / 128k` 与极细占用进度条，关闭会话别名时仍显示清晰的已读页数。
 - 新增本地 TXT / Markdown 结构化解析与 IndexedDB 双表书库底座（零新增第三方依赖）：TXT 自动识别 UTF-8 / GB18030 编码并剥离 BOM，支持中英文章节标题识别、无章节时按约 2000 字自动切片为 `Section NN`，单章超过约 1500 字自动分页；Markdown 自动剥离 YAML Frontmatter 并提取标题，支持将围栏代码块、引用、有序 / 无序列表与多级标题解析为安全的 `code` / `quote` / `list` / `h` / `p` 结构化块；新增 `LocalLibraryStore` 以 `workspaces`、`files`、`progressByHash` 三表存储单文件与文件夹工作区，按 `contentHash` 跨设备续读并按章节 / 页码返回上下文摘要检索结果，在不支持 IndexedDB 的环境自动降级为内存 Map。
