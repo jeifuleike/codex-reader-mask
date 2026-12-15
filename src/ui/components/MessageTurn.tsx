@@ -19,6 +19,8 @@ function blocksToPlainText(blocks: readonly ContentBlock[]): string {
           .filter((part): part is string => Boolean(part?.trim()))
           .join('\n');
       }
+      if (block.type === 'code') return block.code;
+      if (block.type === 'list') return block.items.join('\n');
       return block.text;
     })
     .filter((part) => part.trim().length > 0)
@@ -66,10 +68,16 @@ export function MessageTurn({
 }: MessageTurnProps) {
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hasCards = useMemo(() => record.blocks.some((b) => b.type === 'card'), [record.blocks]);
+  const hasRichBlocks = useMemo(
+    () => record.blocks.some((b) => b.type !== 'h' && b.type !== 'p'),
+    [record.blocks]
+  );
   const textBlocks = useMemo(
-    () => (hasCards ? [] : (record.blocks as TextBlock[])),
-    [hasCards, record.blocks]
+    () =>
+      hasRichBlocks
+        ? []
+        : record.blocks.filter((b): b is TextBlock => b.type === 'h' || b.type === 'p'),
+    [hasRichBlocks, record.blocks]
   );
 
   const registerCb = useMemo(() => {
@@ -79,7 +87,7 @@ export function MessageTurn({
 
   const renderedSlices = useTypewriter(
     textBlocks,
-    record.animate && !hasCards,
+    record.animate && !hasRichBlocks,
     charsPerFrame,
     registerCb
   );
@@ -149,10 +157,30 @@ export function MessageTurn({
         )}
 
         <div class="cx-assistant-content">
-          {hasCards
+          {hasRichBlocks
             ? record.blocks.map((block, idx) => {
                 if (block.type === 'card') {
                   return <ContentCard key={`${record.sig}-c-${idx}`} block={block} />;
+                }
+                if (block.type === 'code') {
+                  return (
+                    <pre key={`${record.sig}-code-${idx}`} data-lang={block.lang || undefined}>
+                      <code>{block.code}</code>
+                    </pre>
+                  );
+                }
+                if (block.type === 'quote') {
+                  return <blockquote key={`${record.sig}-q-${idx}`}>{block.text}</blockquote>;
+                }
+                if (block.type === 'list') {
+                  const items = block.items.map((item, itemIdx) => (
+                    <li key={`${record.sig}-li-${idx}-${itemIdx}`}>{item}</li>
+                  ));
+                  return block.ordered ? (
+                    <ol key={`${record.sig}-ol-${idx}`}>{items}</ol>
+                  ) : (
+                    <ul key={`${record.sig}-ul-${idx}`}>{items}</ul>
+                  );
                 }
                 if (block.type === 'h') {
                   return <h3 key={`${record.sig}-h-${idx}`}>{block.text}</h3>;

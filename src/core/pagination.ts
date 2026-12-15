@@ -3,9 +3,21 @@ import type { ContentBlock, PageDirection, PageRecord } from '../types/adapter';
 
 export function computeBlocksSignature(blocks: readonly ContentBlock[]): string {
   return blocks
-    .map((b) =>
-      b.type === 'card' ? `${b.title || ''}|${b.meta || ''}|${b.summary || ''}` : b.text || ''
-    )
+    .map((b) => {
+      if (b.type === 'card') {
+        return `${b.title || ''}|${b.meta || ''}|${b.summary || ''}`;
+      }
+      if (b.type === 'code') {
+        return `code:${b.lang || ''}|${b.code || ''}`;
+      }
+      if (b.type === 'quote') {
+        return `quote:${b.text || ''}`;
+      }
+      if (b.type === 'list') {
+        return `${b.ordered ? 'ol' : 'ul'}:${(b.items || []).join('\u001f')}`;
+      }
+      return b.text || '';
+    })
     .join('\n')
     .slice(0, 300);
 }

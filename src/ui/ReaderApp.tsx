@@ -81,6 +81,10 @@ function estimateContextTokens(pages: readonly PageRecord[], adapter: SourceAdap
       if (block.type === 'card') {
         chars +=
           (block.title?.length ?? 0) + (block.summary?.length ?? 0) + (block.meta?.length ?? 0);
+      } else if (block.type === 'code') {
+        chars += block.code.length;
+      } else if (block.type === 'list') {
+        chars += block.items.join('').length;
       } else {
         chars += block.text.length;
       }
