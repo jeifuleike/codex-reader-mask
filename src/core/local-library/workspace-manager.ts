@@ -3,6 +3,7 @@ import {
   type FolderSkipRecord,
   type ScannedFolder,
   collectFilesFromDataTransfer,
+  compareWorkspaceEntries,
   flattenWorkspaceFiles,
   scanDirectoryHandle,
   scanFileList
@@ -182,7 +183,7 @@ function mergePreservedTreeEntries(
     }
   }
 
-  return result;
+  return result.sort(compareWorkspaceEntries);
 }
 
 export class LocalWorkspaceManager {
@@ -291,18 +292,16 @@ export class LocalWorkspaceManager {
       report(entry.relativePath);
     }
 
+    const rootScanFailed =
+      scanned.skipped.some((item) => item.reason === 'read-error' && item.isRootFailure === true) &&
+      scanned.files.length === 0 &&
+      scanned.tree.length === 0;
     const failedScanPaths = [
       ...scanned.skipped
         .filter((item) => item.reason === 'read-error')
         .map((item) => item.relativePath),
       ...readErrors.map((item) => item.relativePath)
     ];
-    const rootScanFailed =
-      failedScanPaths.some(
-        (path) => path === '' || (scanned.rootName && path === scanned.rootName)
-      ) &&
-      scanned.files.length === 0 &&
-      scanned.tree.length === 0;
     const isCoveredByFailedPath = (relativePath: string): boolean => {
       if (rootScanFailed) return true;
       return failedScanPaths.some(

@@ -22,6 +22,7 @@ export interface FolderSkipRecord {
   relativePath: string;
   reason: FolderSkipReason;
   size?: number;
+  isRootFailure?: boolean;
 }
 
 export interface ScannedFolderFile {
@@ -348,7 +349,8 @@ async function collectEntry(
   options: FolderScanOptions,
   candidates: RawFileCandidate[],
   rawSkipped: FolderSkipRecord[],
-  relativePrefix = ''
+  relativePrefix = '',
+  isRootEntry = false
 ): Promise<void> {
   const normalizedFullPath = normalizeRelativePath(entry.fullPath || entry.name);
   const relativePath = relativePrefix
@@ -369,7 +371,11 @@ async function collectEntry(
     try {
       children = await readAllDirectoryEntries(directoryEntry);
     } catch {
-      rawSkipped.push({ relativePath: normalizedFullPath || relativePath, reason: 'read-error' });
+      rawSkipped.push({
+        relativePath: normalizedFullPath || relativePath,
+        reason: 'read-error',
+        ...(isRootEntry ? { isRootFailure: true } : {})
+      });
       return;
     }
     for (const child of children) {
@@ -428,7 +434,14 @@ export async function collectFilesFromDataTransfer(
 
   for (const drop of captured) {
     if ('entry' in drop) {
-      await collectEntry(drop.entry, options, candidates, rawSkipped);
+      await collectEntry(
+        drop.entry,
+        options,
+        candidates,
+        rawSkipped,
+        '',
+        topLevelDirectoryName !== undefined
+      );
       continue;
     }
     candidates.push({ file: drop.file, rawPath: drop.file.name });
@@ -471,7 +484,11 @@ async function scanHandleChildren(
   try {
     children = await listDirectoryHandleChildren(handle);
   } catch {
-    rawSkipped.push({ relativePath: parentRelativePath || handle.name, reason: 'read-error' });
+    rawSkipped.push({
+      relativePath: parentRelativePath || handle.name,
+      reason: 'read-error',
+      ...(parentRelativePath === '' ? { isRootFailure: true } : {})
+    });
     return;
   }
 

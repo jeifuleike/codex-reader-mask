@@ -42,6 +42,7 @@ interface MockFile {
   name: string;
   content: string;
   mtime?: number;
+  unreadable?: boolean;
 }
 
 interface MockHandle {
@@ -59,6 +60,7 @@ function createMockFileHandle(node: MockFile): MockHandle {
     kind: 'file',
     name: node.name,
     async getFile() {
+      if (node.unreadable) throw new Error('unreadable file');
       const file = new File([node.content], node.name, {
         type: 'text/plain',
         lastModified: node.mtime ?? 1
@@ -706,6 +708,59 @@ describe('workspace manager mode B live directory handle', () => {
       tree.find((entry) => entry.name === 'sub')?.children?.map((entry) => entry.name)
     ).toEqual(['a.md', 'b.md']);
     expect(tree.find((entry) => entry.name === 'gone.md')).toBeUndefined();
+  });
+
+  it('keeps preserved tree entries in natural order when a cached file becomes unreadable', async () => {
+    const permission = {
+      query: 'granted' as PermissionState,
+      request: 'granted' as PermissionState
+    };
+    const root = directoryNode('Books', [fileNode('a.md', '# A'), fileNode('b.md', '# B')]);
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const manager = new LocalWorkspaceManager({ store, now: () => 350 });
+    const linked = await manager.linkLiveDirectory({
+      directoryPicker: async () => asDirectoryHandle(createMockDirectoryHandle(root, permission))
+    });
+    if (!linked) throw new Error('expected workspace');
+
+    (root.children.get('a.md') as MockFile).unreadable = true;
+    const refreshed = await manager.refreshLiveWorkspace(linked.workspace.id);
+    expect(refreshed).not.toBeNull();
+    if (!refreshed) return;
+    expect(refreshed.removed).toEqual([]);
+    expect(refreshed.unchanged).toEqual(['b.md']);
+    expect(refreshed.workspace.tree.map((entry) => entry.name)).toEqual(['a.md', 'b.md']);
+    expect(await store.getFile(linked.workspace.id, 'a.md')).not.toBeNull();
+  });
+
+  it('does not treat a same-named unreadable child folder as a root scan failure', async () => {
+    const permission = {
+      query: 'granted' as PermissionState,
+      request: 'granted' as PermissionState
+    };
+    const nested = directoryNode('Books', [fileNode('x.md', '# X')]);
+    const root = directoryNode('Books', [nested, fileNode('gone.md', '# Gone')]);
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const manager = new LocalWorkspaceManager({ store, now: () => 360 });
+    const linked = await manager.linkLiveDirectory({
+      directoryPicker: async () => asDirectoryHandle(createMockDirectoryHandle(root, permission))
+    });
+    if (!linked) throw new Error('expected workspace');
+
+    nested.unreadable = true;
+    root.children.delete('gone.md');
+    const refreshed = await manager.refreshLiveWorkspace(linked.workspace.id);
+    expect(refreshed).not.toBeNull();
+    if (!refreshed) return;
+    expect(refreshed.skipped).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ relativePath: 'Books', reason: 'read-error' })
+      ])
+    );
+    expect(refreshed.removed).toEqual(['gone.md']);
+    expect(await store.getFile(linked.workspace.id, 'gone.md')).toBeNull();
+    expect(await store.getFile(linked.workspace.id, 'Books/x.md')).not.toBeNull();
+    expect(refreshed.workspace.tree.map((entry) => entry.name)).toEqual(['Books']);
   });
 
   it('does not delete cached files when the root directory cannot be enumerated', async () => {
