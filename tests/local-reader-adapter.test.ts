@@ -419,6 +419,132 @@ describe('LocalBookAdapter', () => {
     expect(adapter.getState().workspace?.lastActiveFilePath).toBe('beta.txt');
   });
 
+  it('rejects a stale refresh result when the user switches workspaces mid-refresh', async () => {
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const manager = new LocalWorkspaceManager({ store, now: () => Date.now() });
+    const adapter = new LocalBookAdapter({ store, manager, autoLoadLastWorkspace: false });
+    adapter.start(() => {});
+
+    const root = mockDirNode('LiveBooks', [mockFileNode('a.md', '# A\n\n## 一\nalpha')]);
+    const handle = createMockDirectoryHandle(root);
+    const linked = await adapter.linkLiveDirectory({ directoryPicker: async () => handle });
+    expect(linked).not.toBeNull();
+    await adapter.importSingleFile(createBookFile('other.txt', '第一章\nother'));
+    const workspaces = await store.listWorkspaces();
+    const live = workspaces.find((item) => item.kind === 'folder' && item.name === 'LiveBooks')!;
+    const other = workspaces.find((item) => item.name === 'other.txt')!;
+    expect(adapter.getState().workspace?.id).toBe(other.id);
+
+    const refreshGate = { release: null as (() => void) | null };
+    vi.spyOn(manager, 'refreshLiveWorkspace').mockImplementation(async (workspaceId) => {
+      await new Promise<void>((resolve) => {
+        refreshGate.release = resolve;
+      });
+      return {
+        workspace: live,
+        files: await store.listFiles(workspaceId),
+        added: ['b.md'],
+        updated: [],
+        unchanged: ['a.md'],
+        removed: [],
+        skipped: []
+      } as never;
+    });
+
+    const refreshing = adapter.refreshCurrentWorkspace();
+    for (let guard = 0; guard < 20 && !refreshGate.release; guard += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await adapter.openWorkspace(other.id);
+    refreshGate.release?.();
+    const refreshed = await refreshing;
+    await adapter.flush();
+
+    expect(refreshed).toBeNull();
+    expect(adapter.getState().workspace?.id).toBe(other.id);
+    expect(adapter.getState().file?.relativePath).toBe('other.txt');
+    expect(adapter.getState().workspace?.lastActiveFilePath).toBe('other.txt');
+  });
+
+  it('rejects a stale startup restore when the user opens another workspace first', async () => {
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const first = makeAdapter(store);
+    first.start(() => {});
+    await first.importSingleFile(createBookFile('alpha.txt', '第一章\nalpha'));
+    await first.importSingleFile(createBookFile('beta.txt', '第一章\nbeta'));
+    const workspaces = await store.listWorkspaces();
+    const alpha = workspaces.find((item) => item.name === 'alpha.txt')!;
+    const beta = workspaces.find((item) => item.name === 'beta.txt')!;
+
+    const gate = { release: null as (() => void) | null };
+    const originalList = store.listWorkspaces.bind(store);
+    let blockedOnce = false;
+    vi.spyOn(store, 'listWorkspaces').mockImplementation(async () => {
+      if (!blockedOnce) {
+        blockedOnce = true;
+        await new Promise<void>((resolve) => {
+          gate.release = resolve;
+        });
+      }
+      return originalList();
+    });
+
+    const adapter = makeAdapter(store, true);
+    const emitted: ContentBlock[][] = [];
+    adapter.start((blocks) => emitted.push(blocks));
+    for (let guard = 0; guard < 20 && !gate.release; guard += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    const opened = adapter.openWorkspace(alpha.id);
+    const openedBeta = adapter.openWorkspace(beta.id);
+    gate.release?.();
+    await Promise.all([opened, openedBeta]);
+    await adapter.flush();
+
+    expect(adapter.getState().workspace?.id).toBe(beta.id);
+    expect(adapter.getState().file?.relativePath).toBe('beta.txt');
+    expect(adapter.getState().workspace?.lastActiveFilePath).toBe('beta.txt');
+    expect(
+      emitted.some((blocks) => blocks[0]?.type === 'p' && blocks[0].text.includes('尚未打开'))
+    ).toBe(false);
+    await first.flush();
+  });
+
+  it('keeps the active workspace when an older import finishes after a workspace switch', async () => {
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const adapter = makeAdapter(store);
+    adapter.start(() => {});
+    await adapter.importSingleFile(createBookFile('existing.txt', '第一章\nexisting'));
+    const workspaces = await store.listWorkspaces();
+    const existing = workspaces.find((item) => item.name === 'existing.txt')!;
+
+    const gate = { release: null as (() => void) | null };
+    const originalArrayBuffer = File.prototype.arrayBuffer;
+    vi.spyOn(File.prototype, 'arrayBuffer').mockImplementation(async function (this: File) {
+      if (this.name === 'slow.txt') {
+        await new Promise<void>((resolve) => {
+          gate.release = resolve;
+        });
+      }
+      return originalArrayBuffer.call(this);
+    });
+
+    const slowImport = adapter.importSingleFile(createBookFile('slow.txt', '第一章\nslow'));
+    for (let guard = 0; guard < 20 && !gate.release; guard += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await adapter.openWorkspace(existing.id);
+    gate.release?.();
+    await slowImport;
+    await adapter.flush();
+
+    expect(adapter.getState().workspace?.id).toBe(existing.id);
+    expect(adapter.getState().file?.relativePath).toBe('existing.txt');
+    expect(await store.getWorkspace(adapter.getState().workspace!.id)).toMatchObject({
+      lastActiveFilePath: 'existing.txt'
+    });
+  });
+
   it('supports single-file drops via importDropped and tree filtering stays path-aware', async () => {
     const store = createLocalLibraryStore({ indexedDB: null });
     const adapter = makeAdapter(store);

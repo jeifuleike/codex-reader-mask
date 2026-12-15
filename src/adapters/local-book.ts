@@ -160,6 +160,7 @@ export class LocalBookAdapter implements SourceAdapter {
   private readonly tasks = new Set<Promise<unknown>>();
   private persistQueue: Promise<void> = Promise.resolve();
   private transitionQueue: Promise<unknown> = Promise.resolve();
+  private activationGeneration = 0;
   private persistError: string | null = null;
 
   constructor(options: LocalBookAdapterOptions = {}) {
@@ -222,8 +223,8 @@ export class LocalBookAdapter implements SourceAdapter {
     }
     if (this.autoLoadLastWorkspace) {
       void this.trackTask(
-        this.restoreLastWorkspace().then((workspace) => {
-          if (!workspace || !this.file) this.emitWelcome();
+        this.restoreLastWorkspace().then(({ workspace, stale }) => {
+          if (!stale && (!workspace || !this.file)) this.emitWelcome();
         })
       );
     } else {
@@ -238,8 +239,8 @@ export class LocalBookAdapter implements SourceAdapter {
     }
     if (this.autoLoadLastWorkspace) {
       void this.trackTask(
-        this.restoreLastWorkspace().then((workspace) => {
-          if (!workspace || !this.file) this.emitWelcome();
+        this.restoreLastWorkspace().then(({ workspace, stale }) => {
+          if (!stale && (!workspace || !this.file)) this.emitWelcome();
         })
       );
     } else {
@@ -313,8 +314,9 @@ export class LocalBookAdapter implements SourceAdapter {
       return;
     }
     const prevPath = this.neighborFile(-1);
-    if (!prevPath) return;
-    void this.trackTask(this.loadPreviousFileAtEnd(prevPath));
+    const workspaceId = this.workspace?.id;
+    if (!prevPath || !workspaceId) return;
+    void this.trackTask(this.loadPreviousFileAtEnd(prevPath, workspaceId));
   }
 
   onQuery(keyword: string): void {
@@ -397,6 +399,7 @@ export class LocalBookAdapter implements SourceAdapter {
   }
 
   async importSingleFile(file: File): Promise<LocalFileRecord> {
+    const generation = this.beginActivation();
     return this.trackTask(
       (async () => {
         const buffer = await file.arrayBuffer();
@@ -436,9 +439,15 @@ export class LocalBookAdapter implements SourceAdapter {
           updatedAt: now
         };
         await this.store.saveFile(record);
-        await this.openWorkspaceInternal(savedWorkspace.id, relativePath);
-        if (!this.file) throw new Error(`无法打开本地书籍：「${file.name}」`);
-        return this.file;
+        if (!this.isActivationCurrent(generation)) return record;
+        const activated = await this.enqueueTransition(async () => {
+          if (!this.isActivationCurrent(generation)) return null;
+          return this.activateWorkspaceInternal(savedWorkspace.id, relativePath, generation);
+        });
+        if (activated && this.isActivationCurrent(generation) && this.file) {
+          return this.file;
+        }
+        return record;
       })()
     );
   }
@@ -447,10 +456,15 @@ export class LocalBookAdapter implements SourceAdapter {
     files: FileList | readonly File[],
     options: ImportFolderOptions = {}
   ): Promise<WorkspaceSyncResult> {
+    const generation = this.beginActivation();
     return this.trackTask(
       (async () => {
         const result = await this.manager.importFolderSnapshot(files, options);
-        await this.openWorkspaceInternal(result.workspace.id);
+        if (!this.isActivationCurrent(generation)) return result;
+        await this.enqueueTransition(async () => {
+          if (!this.isActivationCurrent(generation)) return null;
+          return this.activateWorkspaceInternal(result.workspace.id, undefined, generation);
+        });
         return result;
       })()
     );
@@ -462,10 +476,15 @@ export class LocalBookAdapter implements SourceAdapter {
   ): Promise<LocalFileRecord | WorkspaceSyncResult> {
     const single = detectSingleDroppedFile(dataTransfer);
     if (single) return this.importSingleFile(single);
+    const generation = this.beginActivation();
     const result = await this.trackTask(
       (async () => {
         const imported = await this.manager.importDroppedFolder(dataTransfer, options);
-        await this.openWorkspaceInternal(imported.workspace.id);
+        if (!this.isActivationCurrent(generation)) return imported;
+        await this.enqueueTransition(async () => {
+          if (!this.isActivationCurrent(generation)) return null;
+          return this.activateWorkspaceInternal(imported.workspace.id, undefined, generation);
+        });
         return imported;
       })()
     );
@@ -475,11 +494,16 @@ export class LocalBookAdapter implements SourceAdapter {
   async linkLiveDirectory(
     options: LinkLiveDirectoryOptions = {}
   ): Promise<WorkspaceSyncResult | null> {
+    const generation = this.beginActivation();
     return this.trackTask(
       (async () => {
         const result = await this.manager.linkLiveDirectory(options);
         if (!result) return null;
-        await this.openWorkspaceInternal(result.workspace.id);
+        if (!this.isActivationCurrent(generation)) return result;
+        await this.enqueueTransition(async () => {
+          if (!this.isActivationCurrent(generation)) return null;
+          return this.activateWorkspaceInternal(result.workspace.id, undefined, generation);
+        });
         return result;
       })()
     );
@@ -489,18 +513,23 @@ export class LocalBookAdapter implements SourceAdapter {
     const workspace = this.workspace;
     if (!workspace) return null;
     const currentPath = this.file?.relativePath ?? workspace.lastActiveFilePath;
+    const generation = this.beginActivation();
     return this.trackTask(
       (async () => {
+        if (!this.isActivationCurrent(generation)) return null;
         const result = await this.manager.refreshLiveWorkspace(workspace.id);
-        if (!result) return null;
+        if (!result || !this.isActivationCurrent(generation)) return null;
         const filesByPath = new Map(result.files.map((record) => [record.relativePath, record]));
         const ordered = buildOrderedPaths(result.workspace, filesByPath);
         const target =
           currentPath && ordered.includes(currentPath)
             ? currentPath
             : result.workspace.lastActiveFilePath;
-        await this.openWorkspaceInternal(result.workspace.id, target);
-        return result;
+        const activated = await this.enqueueTransition(async () => {
+          if (!this.isActivationCurrent(generation)) return null;
+          return this.activateWorkspaceInternal(result.workspace.id, target, generation);
+        });
+        return activated ? result : null;
       })()
     );
   }
@@ -508,12 +537,14 @@ export class LocalBookAdapter implements SourceAdapter {
   async reauthorizeCurrentWorkspace(): Promise<boolean> {
     const workspace = this.workspace;
     if (!workspace?.dirHandle) return false;
+    const generation = this.beginActivation();
     return this.trackTask(
       (async () => {
+        if (!this.isActivationCurrent(generation)) return false;
         const granted = await ensureDirectoryPermission(
           workspace.dirHandle as FileSystemDirectoryHandle
         );
-        if (!granted) return false;
+        if (!granted || !this.isActivationCurrent(generation)) return false;
         const refreshed = await this.refreshCurrentWorkspace();
         return refreshed !== null;
       })()
@@ -532,7 +563,11 @@ export class LocalBookAdapter implements SourceAdapter {
     workspaceId: string,
     relativePath?: string
   ): Promise<LocalWorkspaceRecord | null> {
-    return this.trackTask(this.openWorkspaceInternal(workspaceId, relativePath));
+    return this.trackTask(
+      this.enqueueActivation<LocalWorkspaceRecord | null>(null, (generation) =>
+        this.activateWorkspaceInternal(workspaceId, relativePath, generation)
+      )
+    );
   }
 
   async switchFile(relativePath: string): Promise<LocalFileRecord | null> {
@@ -592,33 +627,85 @@ export class LocalBookAdapter implements SourceAdapter {
     return this.orderedPaths[targetIndex] ?? null;
   }
 
-  private loadPreviousFileAtEnd(relativePath: string): Promise<LocalFileRecord | null> {
-    return this.enqueueTransition(async () => {
-      const record = await this.store.getFile(this.workspace?.id ?? '', relativePath);
+  private loadPreviousFileAtEnd(
+    relativePath: string,
+    workspaceId: string
+  ): Promise<LocalFileRecord | null> {
+    return this.enqueueActivation<LocalFileRecord | null>(null, async (generation) => {
+      if (this.workspace?.id !== workspaceId) return null;
+      const record = await this.store.getFile(workspaceId, relativePath);
+      if (!this.isActivationCurrent(generation) || this.workspace?.id !== workspaceId) return null;
       if (!record) return null;
       const lastChapter = Math.max(0, record.chapters.length - 1);
       const lastChapterPages = record.chapters[lastChapter]?.pages ?? [];
       const lastPage = Math.max(0, lastChapterPages.length - 1);
-      return this.loadFileInternal(relativePath, {
-        restore: false,
-        clearFeed: false,
-        start: { chapterIndex: lastChapter, pageIndex: lastPage }
-      });
+      return this.loadFileInternal(
+        relativePath,
+        {
+          restore: false,
+          clearFeed: false,
+          start: { chapterIndex: lastChapter, pageIndex: lastPage }
+        },
+        generation,
+        workspaceId
+      );
     });
   }
 
-  private async restoreLastWorkspace(): Promise<LocalWorkspaceRecord | null> {
-    try {
-      const workspaces = await this.store.listWorkspaces();
-      for (const workspace of workspaces) {
-        const files = await this.store.listFiles(workspace.id);
-        if (files.length === 0) continue;
-        return await this.openWorkspaceInternal(workspace.id);
+  private restoreLastWorkspace(): Promise<{
+    workspace: LocalWorkspaceRecord | null;
+    stale: boolean;
+  }> {
+    const generation = this.beginActivation();
+    return this.enqueueTransition(async () => {
+      if (!this.isActivationCurrent(generation)) {
+        return { workspace: null, stale: true };
       }
-    } catch {
-      return null;
-    }
-    return null;
+      try {
+        const workspaces = await this.store.listWorkspaces();
+        if (!this.isActivationCurrent(generation)) {
+          return { workspace: null, stale: true };
+        }
+        for (const workspace of workspaces) {
+          const files = await this.store.listFiles(workspace.id);
+          if (!this.isActivationCurrent(generation)) {
+            return { workspace: null, stale: true };
+          }
+          if (files.length === 0) continue;
+          const opened = await this.activateWorkspaceInternal(workspace.id, undefined, generation);
+          return {
+            workspace: opened,
+            stale: !this.isActivationCurrent(generation)
+          };
+        }
+      } catch {
+        if (!this.isActivationCurrent(generation)) {
+          return { workspace: null, stale: true };
+        }
+        return { workspace: null, stale: false };
+      }
+      return { workspace: null, stale: false };
+    });
+  }
+
+  private beginActivation(): number {
+    this.activationGeneration += 1;
+    return this.activationGeneration;
+  }
+
+  private isActivationCurrent(generation: number): boolean {
+    return this.activationGeneration === generation;
+  }
+
+  private enqueueActivation<T>(
+    staleValue: T,
+    task: (generation: number) => Promise<T>
+  ): Promise<T> {
+    const generation = this.beginActivation();
+    return this.enqueueTransition(async () => {
+      if (!this.isActivationCurrent(generation)) return staleValue;
+      return task(generation);
+    });
   }
 
   private enqueueTransition<T>(task: () => Promise<T>): Promise<T> {
@@ -630,62 +717,115 @@ export class LocalBookAdapter implements SourceAdapter {
     return run;
   }
 
-  private openWorkspaceInternal(
+  private async activateWorkspaceInternal(
     workspaceId: string,
-    relativePath?: string
+    relativePath: string | undefined,
+    generation: number
   ): Promise<LocalWorkspaceRecord | null> {
-    return this.enqueueTransition(async () => {
-      const workspace = await this.store.getWorkspace(workspaceId);
-      if (!workspace) return null;
-      const files = await this.store.listFiles(workspaceId);
-      const filesByPath = new Map(files.map((record) => [record.relativePath, record]));
-      const ordered = buildOrderedPaths(workspace, filesByPath);
-      const preferred =
-        relativePath && filesByPath.has(relativePath)
-          ? relativePath
-          : workspace.lastActiveFilePath && filesByPath.has(workspace.lastActiveFilePath)
-            ? workspace.lastActiveFilePath
-            : (ordered[0] ?? files[0]?.relativePath);
+    if (!this.isActivationCurrent(generation)) return null;
+    const workspace = await this.store.getWorkspace(workspaceId);
+    if (!this.isActivationCurrent(generation)) return null;
+    if (!workspace) return null;
+    const files = await this.store.listFiles(workspaceId);
+    if (!this.isActivationCurrent(generation)) return null;
+    const filesByPath = new Map(files.map((record) => [record.relativePath, record]));
+    const ordered = buildOrderedPaths(workspace, filesByPath);
+    const preferred =
+      relativePath && filesByPath.has(relativePath)
+        ? relativePath
+        : workspace.lastActiveFilePath && filesByPath.has(workspace.lastActiveFilePath)
+          ? workspace.lastActiveFilePath
+          : (ordered[0] ?? files[0]?.relativePath);
 
-      this.workspace = workspace;
-      this.filesByPath = filesByPath;
-      this.orderedPaths = ordered;
-      this.file = null;
-      this.currentChapterIndex = 0;
-      this.currentPageIndex = 0;
-
-      if (preferred) {
-        await this.loadFileInternal(preferred, { restore: true, clearFeed: true });
-      } else {
-        this.notifyState();
+    let record: LocalFileRecord | undefined;
+    if (preferred) {
+      record = filesByPath.get(preferred);
+      if (!record) {
+        record = (await this.store.getFile(workspaceId, preferred)) ?? undefined;
+        if (!this.isActivationCurrent(generation)) return null;
       }
-      return this.workspace;
-    });
+      if (record) {
+        const restored = await this.store.restoreProgressForFile(workspaceId, preferred);
+        if (!this.isActivationCurrent(generation)) return null;
+        if (restored) record = restored;
+      }
+    }
+
+    if (!this.isActivationCurrent(generation)) return null;
+
+    this.workspace = workspace;
+    this.filesByPath = filesByPath;
+    this.orderedPaths = ordered;
+    this.file = null;
+    this.currentChapterIndex = 0;
+    this.currentPageIndex = 0;
+
+    if (preferred && record) {
+      this.file = record;
+      this.filesByPath.set(preferred, record);
+      if (!this.orderedPaths.includes(preferred)) {
+        this.orderedPaths = [...this.orderedPaths, preferred];
+      }
+      const position = clampPosition(
+        record.chapters,
+        record.currentChapterIndex,
+        record.currentPageIndex
+      );
+      this.currentChapterIndex = position.chapterIndex;
+      this.currentPageIndex = position.pageIndex;
+      this.workspace = {
+        ...workspace,
+        lastActiveFilePath: preferred,
+        updatedAt: this.now()
+      };
+      this.helpers?.clearFeed?.();
+      this.emitCurrentPage();
+      this.queuePersist();
+      this.notifyState();
+    } else if (!preferred) {
+      this.notifyState();
+    }
+    return this.workspace;
   }
 
   private loadFileAtInternal(
     relativePath: string,
     options: LoadFileOptions
   ): Promise<LocalFileRecord | null> {
-    return this.enqueueTransition(() => this.loadFileInternal(relativePath, options));
+    const workspaceId = this.workspace?.id;
+    if (!workspaceId) return Promise.resolve(null);
+    return this.enqueueActivation<LocalFileRecord | null>(null, (generation) => {
+      if (this.workspace?.id !== workspaceId) return Promise.resolve(null);
+      return this.loadFileInternal(relativePath, options, generation, workspaceId);
+    });
   }
 
   private async loadFileInternal(
     relativePath: string,
-    options: LoadFileOptions
+    options: LoadFileOptions,
+    generation: number,
+    expectedWorkspaceId?: string
   ): Promise<LocalFileRecord | null> {
+    if (!this.isActivationCurrent(generation)) return null;
     if (!this.workspace) return null;
     const workspaceId = this.workspace.id;
+    if (expectedWorkspaceId && workspaceId !== expectedWorkspaceId) return null;
     let record = this.filesByPath.get(relativePath);
-    if (!record) record = (await this.store.getFile(workspaceId, relativePath)) ?? undefined;
+    if (!record) {
+      record = (await this.store.getFile(workspaceId, relativePath)) ?? undefined;
+      if (!this.isActivationCurrent(generation)) return null;
+      if (!this.workspace || this.workspace.id !== workspaceId) return null;
+    }
     if (!record) return null;
 
     if (options.restore && !options.start) {
       const restored = await this.store.restoreProgressForFile(workspaceId, relativePath);
+      if (!this.isActivationCurrent(generation)) return null;
+      if (!this.workspace || this.workspace.id !== workspaceId) return null;
       if (restored) record = restored;
     }
 
-    // Another workspace switch may have replaced state while storage was awaited.
+    if (!this.isActivationCurrent(generation)) return null;
     if (!this.workspace || this.workspace.id !== workspaceId) return null;
 
     this.file = record;
