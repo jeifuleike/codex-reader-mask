@@ -118,10 +118,12 @@ function splitBlockForPagination(block: ContentBlock, maxChars: number): Content
       const pieces: ListBlock[] = [];
       let bucket: string[] = [];
       let bucketChars = 0;
-      const makeList = (items: string[]): ListBlock =>
-        block.ordered === undefined
-          ? { type: 'list', items }
-          : { type: 'list', ordered: block.ordered, items };
+      const makeList = (items: string[], continuation = false): ListBlock => {
+        const piece: ListBlock = { type: 'list', items };
+        if (block.ordered !== undefined) piece.ordered = block.ordered;
+        if (continuation) piece.continuation = true;
+        return piece;
+      };
       const flush = () => {
         if (bucket.length === 0) return;
         pieces.push(makeList(bucket));
@@ -131,9 +133,9 @@ function splitBlockForPagination(block: ContentBlock, maxChars: number): Content
       for (const item of block.items) {
         if (item.length > maxChars) {
           flush();
-          for (const chunk of splitStringByChars(item, maxChars)) {
-            pieces.push(makeList([chunk]));
-          }
+          splitStringByChars(item, maxChars).forEach((chunk, chunkIndex) => {
+            pieces.push(makeList([chunk], chunkIndex > 0));
+          });
           continue;
         }
         if (bucket.length > 0 && bucketChars + item.length > maxChars) flush();

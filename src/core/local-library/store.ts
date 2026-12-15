@@ -1,8 +1,27 @@
 import { searchInBook } from './search';
-import type { LocalFileRecord, LocalProgressRecord, LocalWorkspaceRecord } from './types';
-import type { LocalSearchResult } from './types';
+import type {
+  LocalFileRecord,
+  LocalParsedChapter,
+  LocalProgressRecord,
+  LocalSearchResult,
+  LocalWorkspaceRecord
+} from './types';
 
 export { searchInBook };
+
+function clampFilePosition(
+  chapters: readonly LocalParsedChapter[],
+  chapterIndex: number,
+  pageIndex: number
+): { currentChapterIndex: number; currentPageIndex: number } {
+  const currentChapterIndex = Math.max(0, Math.min(chapterIndex, Math.max(0, chapters.length - 1)));
+  const chapter = chapters[currentChapterIndex];
+  const maxPage = chapter ? Math.max(0, chapter.pages.length - 1) : 0;
+  return {
+    currentChapterIndex,
+    currentPageIndex: Math.max(0, Math.min(pageIndex, maxPage))
+  };
+}
 
 export const LOCAL_LIBRARY_DB_NAME = 'codex-reader-local-library';
 export const WORKSPACE_STORE = 'workspaces';
@@ -274,12 +293,18 @@ export class LocalLibraryStore {
           currentPageIndex: stored.currentPageIndex
         };
       }
+      const position = clampFilePosition(
+        next.chapters,
+        next.currentChapterIndex,
+        next.currentPageIndex
+      );
+      next = { ...next, ...position };
       await this.saveProgressByHash({
         contentHash: next.contentHash,
         workspaceId: next.workspaceId,
         relativePath: next.relativePath,
-        currentChapterIndex: next.currentChapterIndex,
-        currentPageIndex: next.currentPageIndex,
+        currentChapterIndex: position.currentChapterIndex,
+        currentPageIndex: position.currentPageIndex,
         updatedAt: next.updatedAt
       });
     }
@@ -293,6 +318,13 @@ export class LocalLibraryStore {
     return next;
   }
 
+  private findMemoryFile(workspaceId: string, relativePath: string): LocalFileRecord | undefined {
+    for (const file of this.files.values()) {
+      if (file.workspaceId === workspaceId && file.relativePath === relativePath) return file;
+    }
+    return undefined;
+  }
+
   async getFile(workspaceId: string, relativePath: string): Promise<LocalFileRecord | null> {
     return this.dbOperation(
       async () =>
@@ -301,7 +333,7 @@ export class LocalLibraryStore {
           relativePath
         ])) ?? null,
       () => {
-        const found = this.files.get(makeFileId(workspaceId, relativePath));
+        const found = this.findMemoryFile(workspaceId, relativePath);
         return found ? cloneValue(found) : null;
       }
     );
@@ -378,13 +410,11 @@ export class LocalLibraryStore {
   ): Promise<LocalFileRecord | null> {
     const file = await this.getFile(workspaceId, relativePath);
     if (!file) return null;
-    const chapterIndex = Math.max(
-      0,
-      Math.min(currentChapterIndex, Math.max(0, file.chapters.length - 1))
+    const { currentChapterIndex: chapterIndex, currentPageIndex: pageIndex } = clampFilePosition(
+      file.chapters,
+      currentChapterIndex,
+      currentPageIndex
     );
-    const chapter = file.chapters[chapterIndex];
-    const maxPage = chapter ? Math.max(0, chapter.pages.length - 1) : 0;
-    const pageIndex = Math.max(0, Math.min(currentPageIndex, maxPage));
     const updated: LocalFileRecord = {
       ...file,
       currentChapterIndex: chapterIndex,
@@ -416,13 +446,11 @@ export class LocalLibraryStore {
     if (!file || !file.contentHash) return file;
     const stored = await this.getProgressByHash(file.contentHash);
     if (!stored) return file;
-    const chapterIndex = Math.max(
-      0,
-      Math.min(stored.currentChapterIndex, Math.max(0, file.chapters.length - 1))
+    const { currentChapterIndex: chapterIndex, currentPageIndex: pageIndex } = clampFilePosition(
+      file.chapters,
+      stored.currentChapterIndex,
+      stored.currentPageIndex
     );
-    const chapter = file.chapters[chapterIndex];
-    const maxPage = chapter ? Math.max(0, chapter.pages.length - 1) : 0;
-    const pageIndex = Math.max(0, Math.min(stored.currentPageIndex, maxPage));
     if (chapterIndex === file.currentChapterIndex && pageIndex === file.currentPageIndex) {
       return file;
     }

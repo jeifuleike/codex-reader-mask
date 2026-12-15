@@ -12,17 +12,24 @@ function blockToSearchText(block: ContentBlock): string {
     case 'quote':
       return block.text;
     case 'list':
-      return block.items.join('\n');
+      return block.items.join(block.continuation ? '' : '\n');
     default:
       return block.text;
   }
 }
 
 export function blocksToSearchText(blocks: readonly ContentBlock[]): string {
-  return blocks
-    .map(blockToSearchText)
-    .filter((text) => text.trim().length > 0)
-    .join('\n\n');
+  const parts: string[] = [];
+  for (const block of blocks) {
+    const text = blockToSearchText(block);
+    if (text.trim().length === 0) continue;
+    if (block.type === 'list' && block.continuation && parts.length > 0) {
+      parts[parts.length - 1] += text;
+    } else {
+      parts.push(text);
+    }
+  }
+  return parts.join('\n\n');
 }
 
 export function buildSearchSnippet(
@@ -38,12 +45,38 @@ export function buildSearchSnippet(
   return `${prefix}${text.slice(start, end).replace(/\s+/g, ' ').trim()}${suffix}`;
 }
 
+interface LoweredText {
+  text: string;
+  starts: number[];
+  ends: number[];
+}
+
+function lowerCaseForSearch(text: string): LoweredText {
+  let lowered = '';
+  const starts: number[] = [];
+  const ends: number[] = [];
+  let index = 0;
+  while (index < text.length) {
+    const codePoint = text.codePointAt(index) ?? 0;
+    const char = String.fromCodePoint(codePoint);
+    const lower = char.toLowerCase();
+    for (let i = 0; i < lower.length; i += 1) {
+      starts.push(index);
+      ends.push(index + char.length);
+    }
+    lowered += lower;
+    index += char.length;
+  }
+  return { text: lowered, starts, ends };
+}
+
 export function searchInBook(
   file: Pick<LocalFileRecord, 'chapters'>,
   keyword: string
 ): LocalSearchResult[] {
-  const needle = keyword.trim().toLowerCase();
-  if (!needle) return [];
+  const needleText = keyword.trim();
+  if (!needleText) return [];
+  const needle = lowerCaseForSearch(needleText).text;
 
   const results: LocalSearchResult[] = [];
   file.chapters.forEach((chapter, chapterIndex) => {
@@ -51,21 +84,23 @@ export function searchInBook(
     pages.forEach((blocks, pageIndex) => {
       const text = blocksToSearchText(blocks);
       if (!text) return;
-      const haystack = text.toLowerCase();
+      const haystack = lowerCaseForSearch(text);
       let from = 0;
-      while (from <= haystack.length - needle.length) {
-        const matchStart = haystack.indexOf(needle, from);
+      while (from <= haystack.text.length - needle.length) {
+        const matchStart = haystack.text.indexOf(needle, from);
         if (matchStart === -1) break;
-        const matchEnd = matchStart + needle.length;
+        const matchEndLower = matchStart + needle.length;
+        const originalStart = haystack.starts[matchStart];
+        const originalEnd = haystack.ends[matchEndLower - 1];
         results.push({
           chapterIndex,
           chapterTitle: chapter.title,
           pageIndex,
-          snippet: buildSearchSnippet(text, matchStart, matchEnd),
-          matchStart,
-          matchEnd
+          snippet: buildSearchSnippet(text, originalStart, originalEnd),
+          matchStart: originalStart,
+          matchEnd: originalEnd
         });
-        from = matchEnd;
+        from = matchEndLower;
       }
     });
   });

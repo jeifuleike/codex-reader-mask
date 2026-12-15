@@ -266,6 +266,11 @@ function parseBlocks(lines: readonly string[]): ContentBlock[] {
       continue;
     }
 
+    if (THEMATIC_BREAK_PATTERN.test(line)) {
+      flushAll();
+      continue;
+    }
+
     const unordered = line.match(UNORDERED_LIST_PATTERN);
     const ordered = unordered ? null : line.match(ORDERED_LIST_PATTERN);
     if (unordered || ordered) {
@@ -291,11 +296,6 @@ function parseBlocks(lines: readonly string[]): ContentBlock[] {
     if (heading) {
       flushAll();
       blocks.push(makeHeadingBlock(heading));
-      continue;
-    }
-
-    if (THEMATIC_BREAK_PATTERN.test(line)) {
-      flushAll();
       continue;
     }
 

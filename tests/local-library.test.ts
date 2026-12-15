@@ -9,6 +9,7 @@ import {
   createLocalLibraryStore,
   decodeTxtBytes,
   makeFileId,
+  paginateBlocks,
   parseMarkdown,
   parseTxt,
   searchInBook
@@ -297,11 +298,46 @@ const x = 1;
     expect(plain.chapters[0].title).toBe('Section 1');
   });
 
+  it('treats spaced thematic breaks as breaks instead of list items', () => {
+    for (const rule of ['* * *', '- - -', '***']) {
+      const parsed = parseMarkdown(`before\n\n${rule}\n\nafter`);
+      expect(parsed.chapters[0].blocks).toEqual([
+        { type: 'p', text: 'before' },
+        { type: 'p', text: 'after' }
+      ]);
+    }
+    const withList = parseMarkdown('* item\n- other');
+    expect(withList.chapters[0].blocks).toEqual([{ type: 'list', items: ['item', 'other'] }]);
+  });
+
   it('computes stable content hashes regardless of BOM and CRLF', () => {
     const a = computeContentHash('hello\r\nworld');
     const b = computeContentHash('\uFEFFhello\nworld');
     expect(a).toBe(b);
     expect(a).toMatch(/^[0-9a-f]{16}$/);
+  });
+});
+
+describe('pagination continuations', () => {
+  it('marks oversized list item chunks as continuations without changing source blocks', () => {
+    const doc = parseMarkdown(`- ${'a'.repeat(1501)}\n- tail`);
+    const block = doc.chapters[0].blocks[0];
+    expect(block).toEqual({ type: 'list', items: ['a'.repeat(1501), 'tail'] });
+
+    const flat = doc.chapters[0].pages.flat();
+    expect(
+      flat.every(
+        (piece) => piece.type !== 'list' || piece.items.every((item) => item.length <= 1500)
+      )
+    ).toBe(true);
+    const listPieces = flat.filter((piece) => piece.type === 'list');
+    expect(listPieces).toHaveLength(3);
+    expect(listPieces[0]).toMatchObject({ items: ['a'.repeat(1500)] });
+    expect(listPieces[0].continuation).toBeUndefined();
+    expect(listPieces[1]).toMatchObject({ items: ['a'], continuation: true });
+    expect(listPieces[2]).toMatchObject({ items: ['tail'] });
+    expect(listPieces[2].continuation).toBeUndefined();
+    expect(paginateBlocks(doc.chapters[0].blocks, 1500).flat()).toEqual(flat);
   });
 });
 
@@ -338,6 +374,23 @@ describe('searchInBook', () => {
     expect(results[0].snippet).toContain('keyword');
     expect(results[0].matchStart).toBeLessThanOrEqual(results[0].matchEnd);
     expect(searchInBook(file, '')).toEqual([]);
+  });
+
+  it('maps unicode lowercase expansions to original offsets and snippets', () => {
+    const shortDoc = parseTxt('İx');
+    const shortFile = makeFile('ws', 'unicode.txt', shortDoc);
+    const shortResults = searchInBook(shortFile, 'x');
+    expect(shortResults).toHaveLength(1);
+    expect(shortResults[0]).toMatchObject({ matchStart: 1, matchEnd: 2 });
+    expect(shortResults[0].snippet).toContain('x');
+
+    const longDoc = parseTxt(`${'İ'.repeat(40)} x`);
+    const longFile = makeFile('ws', 'long-unicode.txt', longDoc);
+    const longResults = searchInBook(longFile, 'x');
+    expect(longResults).toHaveLength(1);
+    expect(longResults[0]).toMatchObject({ matchStart: 41, matchEnd: 42 });
+    expect(longResults[0].snippet).toContain('x');
+    expect(longResults[0].snippet).not.toBe('…');
   });
 });
 
@@ -395,6 +448,55 @@ describe('LocalLibraryStore memory fallback', () => {
     const updated = await store.updateProgress('ws', 'x.md', 99, 99);
     expect(updated?.currentChapterIndex).toBe(0);
     expect(updated?.currentPageIndex).toBe(0);
+  });
+
+  it('looks up memory files by workspace path even with a custom record id', async () => {
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const doc = parseMarkdown('## A\nhello');
+    const custom = { ...makeFile('ws', 'a.txt', doc), id: 'custom' };
+    await store.saveFile(custom);
+
+    expect((await store.getFile('ws', 'a.txt'))?.id).toBe('custom');
+    expect((await store.getFileById('custom'))?.id).toBe('custom');
+    expect((await store.updateProgress('ws', 'a.txt', 0, 0))?.id).toBe('custom');
+
+    await store.deleteFile('ws', 'a.txt');
+    expect(await store.getFile('ws', 'a.txt')).toBeNull();
+    expect(await store.getFileById('custom')).toBeNull();
+  });
+
+  it('clamps restored progress to the receiving file pages before persisting', async () => {
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const doc = parseMarkdown('x'.repeat(1600));
+    const original = makeFile('ws', 'long.md', doc);
+    expect(doc.chapters[0].pages).toHaveLength(2);
+    await store.saveFile(original);
+    await store.updateProgress('ws', 'long.md', 0, 1);
+
+    const repaginatedDoc: LocalParsedDocument = {
+      ...doc,
+      chapters: [
+        {
+          ...doc.chapters[0],
+          pages: paginateBlocks(doc.chapters[0].blocks, 3000)
+        }
+      ]
+    };
+    expect(repaginatedDoc.chapters[0].pages).toHaveLength(1);
+    const copy = makeFile('ws-2', 'copy.md', repaginatedDoc);
+    const saved = await store.saveFile(copy);
+    expect(saved.currentChapterIndex).toBe(0);
+    expect(saved.currentPageIndex).toBe(0);
+    expect((await store.getProgressByHash(copy.contentHash))?.currentPageIndex).toBe(0);
+
+    const validStore = createLocalLibraryStore({ indexedDB: null });
+    const validDoc = parseMarkdown('## A\none\n\n## B\ntwo');
+    const validFile = makeFile('vws', 'valid.md', validDoc);
+    await validStore.saveFile(validFile);
+    await validStore.updateProgress('vws', 'valid.md', 1, 0);
+    const validCopy = await validStore.saveFile(makeFile('vws-2', 'valid.md', validDoc));
+    expect(validCopy.currentChapterIndex).toBe(1);
+    expect(validCopy.currentPageIndex).toBe(0);
   });
 
   it('uses an injected IndexedDB factory and opens all three tables', async () => {

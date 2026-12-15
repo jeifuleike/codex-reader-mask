@@ -14,7 +14,8 @@ export function computeBlocksSignature(blocks: readonly ContentBlock[]): string 
         return `quote:${b.text || ''}`;
       }
       if (b.type === 'list') {
-        return `${b.ordered ? 'ol' : 'ul'}:${(b.items || []).join('\u001f')}`;
+        const prefix = b.continuation ? 'cont:' : '';
+        return `${prefix}${b.ordered ? 'ol' : 'ul'}:${(b.items || []).join('\u001f')}`;
       }
       return b.text || '';
     })

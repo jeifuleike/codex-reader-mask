@@ -28,6 +28,8 @@ export interface QuoteBlock {
 export interface ListBlock {
   type: 'list';
   ordered?: boolean;
+  /** True when this block continues the final item of the preceding list block. */
+  continuation?: boolean;
   items: string[];
 }
 

@@ -1047,4 +1047,33 @@ describe('ReaderApp UI integration', () => {
     await flush();
     expect(root.querySelector('#cx-toast')?.textContent).toContain('复制失败');
   });
+
+  it('joins split list continuations when copying and keeps continuation markup', async () => {
+    installChromeSettings({ typewriterCharsPerFrame: 0 });
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true
+    });
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('mock-site', emitRef)} />, root);
+    await flush();
+
+    emitRef.current!([
+      { type: 'list', items: ['first half'] },
+      { type: 'list', items: [' second half'], continuation: true },
+      { type: 'p', text: 'After' }
+    ]);
+    await flush();
+
+    expect(root.querySelector('.cx-list-continuation')?.getAttribute('data-continuation')).toBe(
+      'true'
+    );
+    root.querySelector<HTMLButtonElement>('.cx-copy-btn')?.click();
+    await flush();
+    expect(writeText).toHaveBeenCalledWith('first half second half\n\nAfter');
+  });
 });
