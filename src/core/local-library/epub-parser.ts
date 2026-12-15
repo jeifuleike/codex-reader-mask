@@ -1,4 +1,5 @@
 import type { ContentBlock, TextBlock } from '../../types/adapter';
+import { LOCAL_MAX_FILE_BYTES } from './folder-scanner';
 import { TXT_PAGE_MAX_CHARS, measureBlockChars, paginateBlocks } from './txt-parser';
 import type { LocalParsedChapter, LocalParsedDocument } from './types';
 import { ZipError, ZipReader } from './zip-reader';
@@ -310,6 +311,9 @@ function isSkippedTag(tag: string): boolean {
     tag === 'script' ||
     tag === 'style' ||
     tag === 'noscript' ||
+    tag === 'template' ||
+    tag === 'noembed' ||
+    tag === 'noframes' ||
     tag === 'svg' ||
     tag === 'head' ||
     tag === 'title' ||
@@ -388,6 +392,9 @@ function fallbackTitle(spineIndex: number, path: string): string {
 }
 
 export async function parseEpub(input: ArrayBuffer | Uint8Array): Promise<LocalParsedDocument> {
+  if (input.byteLength > LOCAL_MAX_FILE_BYTES) {
+    throw new ZipError('EPUB 文件过大，超过本地书籍大小上限');
+  }
   const zip = new ZipReader(input);
   const containerPath = locateContainerPath(zip);
   const containerXml = decodeText(await zip.readEntry(containerPath));
@@ -396,8 +403,8 @@ export async function parseEpub(input: ArrayBuffer | Uint8Array): Promise<LocalP
   const tocLabels = await collectTocLabels(zip, pkg);
 
   const chapters: LocalParsedChapter[] = [];
-  let spineIndex = 0;
-  for (const idref of pkg.spine) {
+  for (let spineIndex = 0; spineIndex < pkg.spine.length; spineIndex += 1) {
+    const idref = pkg.spine[spineIndex];
     const href = pkg.manifest.get(idref)?.href;
     if (!href) continue;
     const documentPath = resolveZipPath(pkg.rootDir, href);
@@ -416,7 +423,6 @@ export async function parseEpub(input: ArrayBuffer | Uint8Array): Promise<LocalP
     const title =
       tocLabels.get(documentPath) || headingTitle || fallbackTitle(spineIndex, documentPath);
     chapters.push(buildChapter(chapters.length, title, blocks));
-    spineIndex += 1;
   }
 
   if (chapters.length === 0) {

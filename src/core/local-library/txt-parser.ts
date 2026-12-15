@@ -1,4 +1,5 @@
 import type { ContentBlock, ListBlock, TextBlock } from '../../types/adapter';
+import { LOCAL_MAX_FILE_BYTES } from './folder-scanner';
 import type { LocalParsedChapter, LocalParsedDocument } from './types';
 
 export const TXT_AUTO_SECTION_CHARS = 2000;
@@ -270,6 +271,9 @@ function buildTxtChapter(index: number, title: string, content: string): LocalPa
 }
 
 export function parseTxt(input: string | ArrayBuffer | Uint8Array): LocalParsedDocument {
+  if (typeof input !== 'string' && input.byteLength > LOCAL_MAX_FILE_BYTES) {
+    throw new Error('TXT 文件过大，超过本地书籍大小上限');
+  }
   const raw = typeof input === 'string' ? stripBom(input) : decodeTxtBytes(input).text;
   const normalized = normalizeLineBreaks(raw);
   const lines = normalized.split('\n');

@@ -1,9 +1,11 @@
 import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
+  LOCAL_MAX_FILE_BYTES,
   ZipError,
   ZipReader,
   createZipReader,
+  detectLocalBookFormat,
   parseEpub,
   parseLocalBookFile,
   parseZipEntries
@@ -158,6 +160,17 @@ const CHAPTER_TWO = `<?xml version="1.0" encoding="utf-8"?>
   </body>
 </html>`;
 
+function navOnlyFallbackOpf(): string {
+  return OPF_XML.replace('<spine toc="ncx">', '<spine>')
+    .replace('<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>', '')
+    .replace(' properties="nav"', '')
+    .replace(
+      '<item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>',
+      '<item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/><item id="missing" href="missing.xhtml" media-type="application/xhtml+xml"/>'
+    )
+    .replace('<spine>', '<spine><itemref idref="missing"/>');
+}
+
 function buildEpub(overrides: Partial<Record<string, string>> = {}): Uint8Array {
   const files: Record<string, string> = {
     'META-INF/container.xml': CONTAINER_XML,
@@ -266,9 +279,56 @@ describe('EPUB parser', () => {
     );
     expect(md.title).toBe('文档');
 
+    const markdownAlias = await parseLocalBookFile(
+      'docs/notes.MARKDOWN',
+      toArrayBuffer(new TextEncoder().encode('---\ntitle: 别名\n---\n\n正文'))
+    );
+    expect(markdownAlias.title).toBe('别名');
+
     await expect(parseLocalBookFile('cover.jpg', new ArrayBuffer(4))).rejects.toThrow(
       /不支持的本地书籍格式/
     );
+  });
+
+  it('detects local book formats case-insensitively from the file name', () => {
+    expect(detectLocalBookFormat('a.TXT')).toBe('txt');
+    expect(detectLocalBookFormat('  a.md  ')).toBe('markdown');
+    expect(detectLocalBookFormat('archive.MARKDOWN')).toBe('markdown');
+    expect(detectLocalBookFormat('book.EPUB')).toBe('epub');
+    expect(detectLocalBookFormat('docs/book.txt')).toBe('txt');
+    expect(detectLocalBookFormat('archive.txt.zip')).toBeNull();
+    expect(detectLocalBookFormat('folder.txt/file')).toBeNull();
+    expect(detectLocalBookFormat('README')).toBeNull();
+    expect(detectLocalBookFormat('')).toBeNull();
+  });
+
+  it('rejects oversized local book buffers with a clear error', async () => {
+    const huge = { byteLength: LOCAL_MAX_FILE_BYTES + 1 } as ArrayBuffer;
+    await expect(parseLocalBookFile('huge.txt', huge)).rejects.toThrow(/过大/);
+    await expect(parseEpub(huge)).rejects.toBeInstanceOf(ZipError);
+  });
+
+  it('ignores inert template and noembed markup when extracting text', async () => {
+    const parsed = await parseEpub(
+      buildEpub({
+        'OEBPS/text/chapter-1.xhtml': `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <body>
+    <p>可见正文</p>
+    <template><p>模板中的隐藏文本</p></template>
+    <noembed>回退内容不应出现</noembed>
+    <noframes>帧回退内容不应出现</noframes>
+    <p>后续正文</p>
+  </body>
+</html>`
+      })
+    );
+    const text = JSON.stringify(parsed.chapters[0].blocks);
+    expect(text).toContain('可见正文');
+    expect(text).toContain('后续正文');
+    expect(text).not.toContain('模板中的隐藏文本');
+    expect(text).not.toContain('回退内容不应出现');
+    expect(text).not.toContain('帧回退内容不应出现');
   });
 
   it('throws readable Chinese errors for broken EPUB containers and XML', async () => {
@@ -302,6 +362,22 @@ describe('EPUB parser', () => {
     const parsed = await parseEpub(brokenChapter);
     expect(parsed.chapters).toHaveLength(1);
     expect(parsed.chapters[0].title).toBe('OPF Spine 章节');
+
+    const fallbackSkipped = await parseEpub(
+      buildZip([
+        { name: 'mimetype', data: 'application/epub+zip' },
+        { name: 'META-INF/container.xml', data: CONTAINER_XML, compress: true },
+        {
+          name: 'OEBPS/content.opf',
+          data: navOnlyFallbackOpf(),
+          compress: true
+        },
+        { name: 'OEBPS/cover.xhtml', data: '<html><body><p>封面</p></body></html>' },
+        { name: 'OEBPS/text/chapter-1.xhtml', data: CHAPTER_TWO, compress: true }
+      ])
+    );
+    expect(fallbackSkipped.chapters).toHaveLength(1);
+    expect(fallbackSkipped.chapters[0].title).toBe('OPF Spine 章节');
   });
 
   it('falls back from NCX to EPUB3 nav labels and then to document headings', async () => {
