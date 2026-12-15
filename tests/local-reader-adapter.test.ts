@@ -349,6 +349,76 @@ describe('LocalBookAdapter', () => {
     });
   });
 
+  it('reports persistence failures through state listeners instead of swallowing them', async () => {
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const adapter = makeAdapter(store);
+    adapter.start(() => {});
+    await adapter.importSingleFile(createBookFile('fail.txt', '第一章\n内容一\n\n第二章\n内容二'));
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const states: string[] = [];
+    adapter.subscribe((state) => {
+      if (state.persistError) states.push(state.persistError);
+    });
+
+    const originalUpdate = store.updateProgress.bind(store);
+    const updateSpy = vi
+      .spyOn(store, 'updateProgress')
+      .mockRejectedValueOnce(new Error('quota exceeded'));
+
+    adapter.selectChapter(1);
+    await adapter.flush();
+    expect(updateSpy).toHaveBeenCalled();
+    expect(adapter.getState().persistError).toBe('quota exceeded');
+    expect(states).toContain('quota exceeded');
+    expect(errorSpy).toHaveBeenCalled();
+
+    updateSpy.mockImplementation(originalUpdate);
+    adapter.selectChapter(0);
+    await adapter.flush();
+    expect(adapter.getState().persistError).toBeNull();
+  });
+
+  it('serializes interleaved workspace switches so stale loads cannot overwrite the active workspace', async () => {
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const adapter = makeAdapter(store);
+    adapter.start(() => {});
+
+    await adapter.importSingleFile(createBookFile('alpha.txt', '第一章\nalpha'));
+    await adapter.importSingleFile(createBookFile('beta.txt', '第一章\nbeta'));
+    const workspaces = await store.listWorkspaces();
+    const alpha = workspaces.find((item) => item.name === 'alpha.txt')!;
+    const beta = workspaces.find((item) => item.name === 'beta.txt')!;
+
+    const firstRestore = { release: null as (() => void) | null };
+    const originalRestore = store.restoreProgressForFile.bind(store);
+    const restoreSpy = vi
+      .spyOn(store, 'restoreProgressForFile')
+      .mockImplementationOnce(async (workspaceId, relativePath) => {
+        await new Promise<void>((resolve) => {
+          firstRestore.release = resolve;
+        });
+        return originalRestore(workspaceId, relativePath);
+      })
+      .mockImplementation((workspaceId, relativePath) =>
+        originalRestore(workspaceId, relativePath)
+      );
+
+    const first = adapter.openWorkspace(alpha.id);
+    const second = adapter.openWorkspace(beta.id);
+    for (let guard = 0; guard < 10 && !firstRestore.release; guard += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    firstRestore.release?.();
+    await Promise.all([first, second]);
+    await adapter.flush();
+
+    expect(restoreSpy).toHaveBeenCalled();
+    expect(adapter.getState().workspace?.id).toBe(beta.id);
+    expect(adapter.getState().file?.relativePath).toBe('beta.txt');
+    expect(adapter.getState().workspace?.lastActiveFilePath).toBe('beta.txt');
+  });
+
   it('supports single-file drops via importDropped and tree filtering stays path-aware', async () => {
     const store = createLocalLibraryStore({ indexedDB: null });
     const adapter = makeAdapter(store);

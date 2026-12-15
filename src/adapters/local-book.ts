@@ -45,6 +45,7 @@ export interface LocalBookState {
   chapterIndex: number;
   pageIndex: number;
   orderedPaths: string[];
+  persistError: string | null;
 }
 
 export interface SearchJumpTarget {
@@ -158,6 +159,8 @@ export class LocalBookAdapter implements SourceAdapter {
   private readonly listeners = new Set<(state: LocalBookState) => void>();
   private readonly tasks = new Set<Promise<unknown>>();
   private persistQueue: Promise<void> = Promise.resolve();
+  private transitionQueue: Promise<unknown> = Promise.resolve();
+  private persistError: string | null = null;
 
   constructor(options: LocalBookAdapterOptions = {}) {
     this.store = options.store ?? localLibraryStore;
@@ -376,7 +379,8 @@ export class LocalBookAdapter implements SourceAdapter {
       file: this.file,
       chapterIndex: this.currentChapterIndex,
       pageIndex: this.currentPageIndex,
-      orderedPaths: [...this.orderedPaths]
+      orderedPaths: [...this.orderedPaths],
+      persistError: this.persistError
     };
   }
 
@@ -588,16 +592,18 @@ export class LocalBookAdapter implements SourceAdapter {
     return this.orderedPaths[targetIndex] ?? null;
   }
 
-  private async loadPreviousFileAtEnd(relativePath: string): Promise<LocalFileRecord | null> {
-    const record = await this.store.getFile(this.workspace?.id ?? '', relativePath);
-    if (!record) return null;
-    const lastChapter = Math.max(0, record.chapters.length - 1);
-    const lastChapterPages = record.chapters[lastChapter]?.pages ?? [];
-    const lastPage = Math.max(0, lastChapterPages.length - 1);
-    return this.loadFileAtInternal(relativePath, {
-      restore: false,
-      clearFeed: false,
-      start: { chapterIndex: lastChapter, pageIndex: lastPage }
+  private loadPreviousFileAtEnd(relativePath: string): Promise<LocalFileRecord | null> {
+    return this.enqueueTransition(async () => {
+      const record = await this.store.getFile(this.workspace?.id ?? '', relativePath);
+      if (!record) return null;
+      const lastChapter = Math.max(0, record.chapters.length - 1);
+      const lastChapterPages = record.chapters[lastChapter]?.pages ?? [];
+      const lastPage = Math.max(0, lastChapterPages.length - 1);
+      return this.loadFileInternal(relativePath, {
+        restore: false,
+        clearFeed: false,
+        start: { chapterIndex: lastChapter, pageIndex: lastPage }
+      });
     });
   }
 
@@ -615,38 +621,56 @@ export class LocalBookAdapter implements SourceAdapter {
     return null;
   }
 
-  private async openWorkspaceInternal(
+  private enqueueTransition<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.transitionQueue.then(task, task);
+    this.transitionQueue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
+  private openWorkspaceInternal(
     workspaceId: string,
     relativePath?: string
   ): Promise<LocalWorkspaceRecord | null> {
-    const workspace = await this.store.getWorkspace(workspaceId);
-    if (!workspace) return null;
-    const files = await this.store.listFiles(workspaceId);
-    const filesByPath = new Map(files.map((record) => [record.relativePath, record]));
-    const ordered = buildOrderedPaths(workspace, filesByPath);
-    const preferred =
-      relativePath && filesByPath.has(relativePath)
-        ? relativePath
-        : workspace.lastActiveFilePath && filesByPath.has(workspace.lastActiveFilePath)
-          ? workspace.lastActiveFilePath
-          : (ordered[0] ?? files[0]?.relativePath);
+    return this.enqueueTransition(async () => {
+      const workspace = await this.store.getWorkspace(workspaceId);
+      if (!workspace) return null;
+      const files = await this.store.listFiles(workspaceId);
+      const filesByPath = new Map(files.map((record) => [record.relativePath, record]));
+      const ordered = buildOrderedPaths(workspace, filesByPath);
+      const preferred =
+        relativePath && filesByPath.has(relativePath)
+          ? relativePath
+          : workspace.lastActiveFilePath && filesByPath.has(workspace.lastActiveFilePath)
+            ? workspace.lastActiveFilePath
+            : (ordered[0] ?? files[0]?.relativePath);
 
-    this.workspace = workspace;
-    this.filesByPath = filesByPath;
-    this.orderedPaths = ordered;
-    this.file = null;
-    this.currentChapterIndex = 0;
-    this.currentPageIndex = 0;
+      this.workspace = workspace;
+      this.filesByPath = filesByPath;
+      this.orderedPaths = ordered;
+      this.file = null;
+      this.currentChapterIndex = 0;
+      this.currentPageIndex = 0;
 
-    if (preferred) {
-      await this.loadFileAtInternal(preferred, { restore: true, clearFeed: true });
-    } else {
-      this.notifyState();
-    }
-    return this.workspace;
+      if (preferred) {
+        await this.loadFileInternal(preferred, { restore: true, clearFeed: true });
+      } else {
+        this.notifyState();
+      }
+      return this.workspace;
+    });
   }
 
-  private async loadFileAtInternal(
+  private loadFileAtInternal(
+    relativePath: string,
+    options: LoadFileOptions
+  ): Promise<LocalFileRecord | null> {
+    return this.enqueueTransition(() => this.loadFileInternal(relativePath, options));
+  }
+
+  private async loadFileInternal(
     relativePath: string,
     options: LoadFileOptions
   ): Promise<LocalFileRecord | null> {
@@ -660,6 +684,9 @@ export class LocalBookAdapter implements SourceAdapter {
       const restored = await this.store.restoreProgressForFile(workspaceId, relativePath);
       if (restored) record = restored;
     }
+
+    // Another workspace switch may have replaced state while storage was awaited.
+    if (!this.workspace || this.workspace.id !== workspaceId) return null;
 
     this.file = record;
     this.filesByPath.set(relativePath, record);
@@ -709,8 +736,13 @@ export class LocalBookAdapter implements SourceAdapter {
           lastActiveFilePath: relativePath,
           updatedAt
         });
+        this.setPersistError(null);
       })
-      .catch(() => {});
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error || '未知错误');
+        console.error('[local-book] 保存阅读进度失败:', error);
+        this.setPersistError(message);
+      });
     this.persistQueue = run;
     this.trackTask(run);
   }
@@ -747,6 +779,12 @@ export class LocalBookAdapter implements SourceAdapter {
         pageIndex: result.pageIndex,
         snippet: result.snippet
       }));
+  }
+
+  private setPersistError(message: string | null): void {
+    if (this.persistError === message) return;
+    this.persistError = message;
+    this.notifyState();
   }
 
   private trackTask<T>(promise: Promise<T>): Promise<T> {

@@ -378,6 +378,7 @@ function LocalReaderApp() {
   const [masked, setMasked] = useState<boolean>(() => loadLocalMaskPref());
   const [liveSupported, setLiveSupported] = useState(false);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastPersistErrorRef = useRef<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -393,6 +394,10 @@ function LocalReaderApp() {
       setWorkspace(state.workspace);
       setFile(state.file);
       setChapterIndex(state.chapterIndex);
+      if (state.persistError && state.persistError !== lastPersistErrorRef.current) {
+        showNotice(`保存阅读进度失败：${state.persistError}`);
+      }
+      lastPersistErrorRef.current = state.persistError;
     };
     const unsubscribe = adapter.subscribe(sync);
     sync();
@@ -529,6 +534,10 @@ function LocalReaderApp() {
       }
       await refreshWorkspaces();
       showNotice(`已刷新：新增 ${result.added.length}，更新 ${result.updated.length}`);
+    } catch (error) {
+      showNotice(
+        error instanceof Error && error.message ? `刷新失败：${error.message}` : '刷新目录失败'
+      );
     } finally {
       setBusy(null);
     }
@@ -544,6 +553,10 @@ function LocalReaderApp() {
       }
       await refreshWorkspaces();
       showNotice('已重新授权并刷新目录');
+    } catch (error) {
+      showNotice(
+        error instanceof Error && error.message ? `重授权失败：${error.message}` : '重授权失败'
+      );
     } finally {
       setBusy(null);
     }
