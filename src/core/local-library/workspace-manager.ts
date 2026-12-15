@@ -14,7 +14,8 @@ import type {
   LocalFileRecord,
   LocalParsedDocument,
   LocalSyncMode,
-  LocalWorkspaceRecord
+  LocalWorkspaceRecord,
+  LocalWorkspaceTreeEntry
 } from './types';
 
 export interface WorkspaceProgress {
@@ -131,6 +132,59 @@ async function parseLocalFile(file: File, name: string): Promise<ParsedLocalFile
   return { doc: parseTxt(decoded.text), contentHash: computeContentHash(decoded.text) };
 }
 
+function mergePreservedTreeEntries(
+  scanned: readonly LocalWorkspaceTreeEntry[],
+  previous: readonly LocalWorkspaceTreeEntry[],
+  shouldPreserve: (relativePath: string) => boolean
+): LocalWorkspaceTreeEntry[] {
+  const result = scanned.map((entry) => ({
+    ...entry,
+    ...(entry.children ? { children: [...entry.children] } : {})
+  }));
+  const byPath = new Map(result.map((entry) => [entry.relativePath, entry]));
+
+  for (const old of previous) {
+    if (shouldPreserve(old.relativePath)) {
+      const existing = byPath.get(old.relativePath);
+      if (!existing) {
+        const copy = {
+          ...old,
+          ...(old.children ? { children: [...old.children] } : {})
+        };
+        result.push(copy);
+        byPath.set(copy.relativePath, copy);
+      } else if (existing.kind === 'folder' && old.kind === 'folder') {
+        existing.children = mergePreservedTreeEntries(
+          existing.children ?? [],
+          old.children ?? [],
+          () => true
+        );
+      }
+      continue;
+    }
+
+    if (old.kind !== 'folder' || !old.children?.length) continue;
+    const existingFolder = byPath.get(old.relativePath);
+    if (existingFolder) {
+      if (existingFolder.kind !== 'folder') continue;
+      existingFolder.children = mergePreservedTreeEntries(
+        existingFolder.children ?? [],
+        old.children,
+        shouldPreserve
+      );
+      continue;
+    }
+    const preservedChildren = mergePreservedTreeEntries([], old.children, shouldPreserve);
+    if (preservedChildren.length > 0) {
+      const folder: LocalWorkspaceTreeEntry = { ...old, children: preservedChildren };
+      result.push(folder);
+      byPath.set(folder.relativePath, folder);
+    }
+  }
+
+  return result;
+}
+
 export class LocalWorkspaceManager {
   private readonly store: LocalLibraryStore;
   private readonly now: () => number;
@@ -224,7 +278,10 @@ export class LocalWorkspaceManager {
         currentPageIndex: existing?.currentPageIndex ?? 0,
         updatedAt: this.now()
       };
-      const saved = await this.store.saveFile(record, { applyHashProgress: true });
+      const saved = await this.store.saveFile(record, {
+        applyHashProgress: true,
+        preserveLatestProgress: true
+      });
       files.push(saved);
       if (existing) {
         updated.push(entry.relativePath);
@@ -234,14 +291,46 @@ export class LocalWorkspaceManager {
       report(entry.relativePath);
     }
 
-    const presentPaths = new Set(scanned.files.map((entry) => entry.relativePath));
+    const failedScanPaths = [
+      ...scanned.skipped
+        .filter((item) => item.reason === 'read-error')
+        .map((item) => item.relativePath),
+      ...readErrors.map((item) => item.relativePath)
+    ];
+    const rootScanFailed =
+      failedScanPaths.some(
+        (path) => path === '' || (scanned.rootName && path === scanned.rootName)
+      ) &&
+      scanned.files.length === 0 &&
+      scanned.tree.length === 0;
+    const isCoveredByFailedPath = (relativePath: string): boolean => {
+      if (rootScanFailed) return true;
+      return failedScanPaths.some(
+        (failedPath) =>
+          failedPath.length > 0 &&
+          (relativePath === failedPath || relativePath.startsWith(`${failedPath}/`))
+      );
+    };
+
+    const presentPaths = new Set([
+      ...scanned.files.map((entry) => entry.relativePath),
+      ...readErrors.map((item) => item.relativePath)
+    ]);
     for (const existing of existingFiles) {
       if (presentPaths.has(existing.relativePath)) continue;
+      if (isCoveredByFailedPath(existing.relativePath)) continue;
       await this.store.deleteFile(workspaceId, existing.relativePath);
       removed.push(existing.relativePath);
     }
 
-    const flattened = flattenWorkspaceFiles(scanned.tree);
+    const existingTreeEntries = existingWorkspace?.tree ?? [];
+    const mergedTree = mergePreservedTreeEntries(
+      scanned.tree,
+      existingTreeEntries,
+      isCoveredByFailedPath
+    );
+
+    const flattened = flattenWorkspaceFiles(mergedTree);
     const previousActive = existingWorkspace?.lastActiveFilePath;
     const lastActiveFilePath =
       previousActive && flattened.includes(previousActive)
@@ -258,7 +347,7 @@ export class LocalWorkspaceManager {
       kind: 'folder',
       syncMode: params.syncMode,
       ...(dirHandle ? { dirHandle } : {}),
-      tree: scanned.tree,
+      tree: mergedTree,
       ...(lastActiveFilePath ? { lastActiveFilePath } : {}),
       updatedAt: this.now()
     };

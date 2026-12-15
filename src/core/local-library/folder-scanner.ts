@@ -397,18 +397,44 @@ export async function collectFilesFromDataTransfer(
     ? Array.from(dataTransfer.items as ArrayLike<DataTransferItem>)
     : [];
 
+  type CapturedDrop = { entry: FileSystemEntry } | { file: File };
+  const captured: CapturedDrop[] = [];
+
   for (const item of items) {
-    if (item.kind !== 'file' && !item.webkitGetAsEntry) continue;
-    const entry = typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null;
+    if (!item) continue;
+    if (item.kind !== 'file' && typeof item.webkitGetAsEntry !== 'function') continue;
+    let entry: FileSystemEntry | null = null;
+    if (typeof item.webkitGetAsEntry === 'function') {
+      try {
+        entry = item.webkitGetAsEntry();
+      } catch {
+        entry = null;
+      }
+    }
     if (entry) {
-      await collectEntry(entry, options, candidates, rawSkipped);
+      captured.push({ entry });
       continue;
     }
-    const file = item.getAsFile();
-    if (file) candidates.push({ file, rawPath: file.name });
+    const file = typeof item.getAsFile === 'function' ? item.getAsFile() : null;
+    if (file) captured.push({ file });
   }
 
-  return finalizeScannedFiles(candidates, options, rawSkipped);
+  const topLevelDirectoryName = (() => {
+    if (captured.length !== 1) return undefined;
+    const [only] = captured;
+    if (!('entry' in only) || !only.entry.isDirectory) return undefined;
+    return normalizeRelativePath(only.entry.name) || undefined;
+  })();
+
+  for (const drop of captured) {
+    if ('entry' in drop) {
+      await collectEntry(drop.entry, options, candidates, rawSkipped);
+      continue;
+    }
+    candidates.push({ file: drop.file, rawPath: drop.file.name });
+  }
+
+  return finalizeScannedFiles(candidates, options, rawSkipped, topLevelDirectoryName);
 }
 
 interface DirectoryHandleIterable {

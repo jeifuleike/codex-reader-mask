@@ -36,6 +36,8 @@ export interface LocalLibraryStoreOptions {
 export interface SaveFileOptions {
   /** When true, progress stored by content hash overrides a fresh 0/0 file's position. */
   applyHashProgress?: boolean;
+  /** When true, merges the latest stored position before committing parsed content. */
+  preserveLatestProgress?: boolean;
 }
 
 export function makeFileId(workspaceId: string, relativePath: string): string {
@@ -62,6 +64,7 @@ export class LocalLibraryStore {
   private readonly workspaces = new Map<string, LocalWorkspaceRecord>();
   private readonly files = new Map<string, LocalFileRecord>();
   private readonly progress = new Map<string, LocalProgressRecord>();
+  private readonly fileLocks = new Map<string, Promise<void>>();
 
   constructor(options: LocalLibraryStoreOptions = {}) {
     this.dbName = options.dbName || LOCAL_LIBRARY_DB_NAME;
@@ -273,8 +276,40 @@ export class LocalLibraryStore {
     );
   }
 
+  private async withFileLock<T>(
+    workspaceId: string,
+    relativePath: string,
+    task: () => Promise<T>
+  ): Promise<T> {
+    const key = `${workspaceId}\u0000${relativePath}`;
+    const previous = this.fileLocks.get(key) ?? Promise.resolve();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => gate);
+    this.fileLocks.set(key, tail);
+    await previous;
+    try {
+      return await task();
+    } finally {
+      release();
+      if (this.fileLocks.get(key) === tail) this.fileLocks.delete(key);
+    }
+  }
+
   async saveFile(file: LocalFileRecord, options: SaveFileOptions = {}): Promise<LocalFileRecord> {
+    return this.withFileLock(file.workspaceId, file.relativePath, () =>
+      this.saveFileLocked(file, options)
+    );
+  }
+
+  private async saveFileLocked(
+    file: LocalFileRecord,
+    options: SaveFileOptions = {}
+  ): Promise<LocalFileRecord> {
     const applyHashProgress = options.applyHashProgress !== false;
+    const preserveLatestProgress = options.preserveLatestProgress === true;
     const id = file.id || makeFileId(file.workspaceId, file.relativePath);
     let next: LocalFileRecord = {
       ...file,
@@ -282,6 +317,17 @@ export class LocalLibraryStore {
       chapters: Array.isArray(file.chapters) ? file.chapters : [],
       updatedAt: Date.now()
     };
+
+    if (preserveLatestProgress) {
+      const latest = await this.getFile(next.workspaceId, next.relativePath);
+      if (latest) {
+        next = {
+          ...next,
+          currentChapterIndex: latest.currentChapterIndex,
+          currentPageIndex: latest.currentPageIndex
+        };
+      }
+    }
 
     if (applyHashProgress && next.contentHash) {
       const stored = await this.getProgressByHash(next.contentHash);
@@ -426,34 +472,36 @@ export class LocalLibraryStore {
     currentChapterIndex: number,
     currentPageIndex: number
   ): Promise<LocalFileRecord | null> {
-    const file = await this.getFile(workspaceId, relativePath);
-    if (!file) return null;
-    const { currentChapterIndex: chapterIndex, currentPageIndex: pageIndex } = clampFilePosition(
-      file.chapters,
-      currentChapterIndex,
-      currentPageIndex
-    );
-    const updated: LocalFileRecord = {
-      ...file,
-      currentChapterIndex: chapterIndex,
-      currentPageIndex: pageIndex,
-      updatedAt: Date.now()
-    };
-    await this.dbOperation(
-      () => this.idbPut(FILE_STORE, updated),
-      () => {
-        this.files.set(updated.id, cloneValue(updated));
-      }
-    );
-    await this.saveProgressByHash({
-      contentHash: updated.contentHash,
-      workspaceId,
-      relativePath,
-      currentChapterIndex: chapterIndex,
-      currentPageIndex: pageIndex,
-      updatedAt: updated.updatedAt
+    return this.withFileLock(workspaceId, relativePath, async () => {
+      const file = await this.getFile(workspaceId, relativePath);
+      if (!file) return null;
+      const { currentChapterIndex: chapterIndex, currentPageIndex: pageIndex } = clampFilePosition(
+        file.chapters,
+        currentChapterIndex,
+        currentPageIndex
+      );
+      const updated: LocalFileRecord = {
+        ...file,
+        currentChapterIndex: chapterIndex,
+        currentPageIndex: pageIndex,
+        updatedAt: Date.now()
+      };
+      await this.dbOperation(
+        () => this.idbPut(FILE_STORE, updated),
+        () => {
+          this.files.set(updated.id, cloneValue(updated));
+        }
+      );
+      await this.saveProgressByHash({
+        contentHash: updated.contentHash,
+        workspaceId,
+        relativePath,
+        currentChapterIndex: chapterIndex,
+        currentPageIndex: pageIndex,
+        updatedAt: updated.updatedAt
+      });
+      return updated;
     });
-    return updated;
   }
 
   async restoreProgressForFile(

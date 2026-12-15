@@ -34,6 +34,7 @@ interface MockDirectory {
   kind: 'directory';
   name: string;
   children: Map<string, MockDirectory | MockFile>;
+  unreadable?: boolean;
 }
 
 interface MockFile {
@@ -87,9 +88,11 @@ function createMockDirectoryHandle(
     kind: 'directory',
     name: node.name,
     async *entries() {
+      if (node.unreadable) throw new Error('unreadable directory');
       for (const handle of childHandles()) yield [handle.name, handle];
     },
     async *values() {
+      if (node.unreadable) throw new Error('unreadable directory');
       for (const handle of childHandles()) yield handle;
     },
     async queryPermission() {
@@ -306,6 +309,103 @@ describe('folder-scanner filtering and natural ordering', () => {
       ])
     );
   });
+
+  it('captures every dropped item before traversing the first directory asynchronously', async () => {
+    const events: string[] = [];
+    const makeDirEntry = (name: string, childFile: File): Record<string, unknown> => ({
+      isDirectory: true,
+      isFile: false,
+      name,
+      fullPath: `/${name}`,
+      createReader() {
+        let served = false;
+        return {
+          readEntries(success: (entries: unknown[]) => void) {
+            events.push(`read:${name}`);
+            if (served) {
+              success([]);
+              return;
+            }
+            served = true;
+            setTimeout(() => {
+              success([
+                {
+                  isDirectory: false,
+                  isFile: true,
+                  name: childFile.name,
+                  fullPath: `/${name}/${childFile.name}`,
+                  file: (done: (file: File) => void) => done(childFile)
+                }
+              ]);
+            }, 0);
+          }
+        };
+      }
+    });
+
+    const dataTransfer = {
+      items: [
+        (() => {
+          const first = makeDirEntry('First', createFolderFile('First/a.md', '# A'));
+          return {
+            kind: 'file',
+            webkitGetAsEntry: () => {
+              events.push('entry:First');
+              return first;
+            },
+            getAsFile: () => null
+          };
+        })(),
+        {
+          kind: 'file',
+          webkitGetAsEntry: () => {
+            events.push('entry:Second');
+            return makeDirEntry('Second', createFolderFile('Second/b.md', '# B'));
+          },
+          getAsFile: () => null
+        }
+      ]
+    } as unknown as DataTransfer;
+
+    const scanned = await collectFilesFromDataTransfer(dataTransfer);
+    expect(events.indexOf('entry:Second')).toBeLessThan(events.indexOf('read:First'));
+    expect(scanned.files.map((item) => item.relativePath)).toEqual(['First/a.md', 'Second/b.md']);
+  });
+
+  it('keeps the dropped directory name when the folder has no readable files', async () => {
+    const emptyEntry = {
+      isDirectory: true,
+      isFile: false,
+      name: 'EmptyBooks',
+      fullPath: '/EmptyBooks',
+      createReader() {
+        return {
+          readEntries(success: (entries: unknown[]) => void) {
+            success([]);
+          }
+        };
+      }
+    };
+    const dataTransfer = {
+      items: [
+        {
+          kind: 'file',
+          webkitGetAsEntry: () => emptyEntry,
+          getAsFile: () => null
+        }
+      ]
+    } as unknown as DataTransfer;
+
+    const scanned = await collectFilesFromDataTransfer(dataTransfer);
+    expect(scanned.rootName).toBe('EmptyBooks');
+    expect(scanned.files).toEqual([]);
+
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const manager = new LocalWorkspaceManager({ store, now: () => 10 });
+    const result = await manager.importDroppedFolder(dataTransfer);
+    expect(result.workspace.id).toBe(makeWorkspaceId('snapshot', 'EmptyBooks'));
+    expect(result.workspace.name).toBe('EmptyBooks');
+  });
 });
 
 describe('workspace manager mode A snapshot import', () => {
@@ -385,6 +485,48 @@ describe('workspace manager mode A snapshot import', () => {
     expect(updatedChapter).toMatchObject({ currentChapterIndex: 1, currentPageIndex: 0 });
     expect(await store.getFile(first.workspace.id, '第10章.txt')).toBeNull();
     expect((await store.listWorkspaces()).filter((item) => item.name === 'Books')).toHaveLength(1);
+  });
+
+  it('preserves progress updates that finish while a changed file is being parsed', async () => {
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const manager = new LocalWorkspaceManager({ store, now: () => 1 });
+    const initial = await manager.importFolderSnapshot([
+      createFolderFile('Books/a.md', '# Original\n\n## One\nalpha\n\n## Two\nbeta')
+    ]);
+    const workspaceId = initial.workspace.id;
+    const original = await store.getFile(workspaceId, 'a.md');
+    expect(original).not.toBeNull();
+
+    let markParseStarted: () => void = () => {};
+    const parseStarted = new Promise<void>((resolve) => {
+      markParseStarted = resolve;
+    });
+    let releaseParse: () => void = () => {};
+    const parseGate = new Promise<void>((resolve) => {
+      releaseParse = resolve;
+    });
+
+    const delayedFile = createFolderFile('Books/a.md', 'placeholder');
+    Object.defineProperty(delayedFile, 'text', {
+      configurable: true,
+      value: async () => {
+        markParseStarted();
+        await parseGate;
+        return '# Updated\n\n## One\nalpha\n\n## Two\nbeta';
+      }
+    });
+
+    const importPromise = manager.importFolderSnapshot([delayedFile]);
+    await parseStarted;
+    await store.updateProgress(workspaceId, 'a.md', 1, 0);
+    releaseParse();
+    const result = await importPromise;
+
+    expect(result.updated).toEqual(['a.md']);
+    expect(await store.getFile(workspaceId, 'a.md')).toMatchObject({
+      currentChapterIndex: 1,
+      currentPageIndex: 0
+    });
   });
 });
 
@@ -522,6 +664,76 @@ describe('workspace manager mode B live directory handle', () => {
     const refreshed = await manager.refreshLiveWorkspace(linked.workspace.id);
     expect(refreshed?.removed).toEqual(['chapters/第10章.txt']);
     expect(await store.getFile(linked.workspace.id, 'chapters/第10章.txt')).toBeNull();
+  });
+
+  it('keeps cached files and tree entries under unreadable scan paths', async () => {
+    const permission = {
+      query: 'granted' as PermissionState,
+      request: 'granted' as PermissionState
+    };
+    const root = directoryNode('Books', [
+      directoryNode('sub', [fileNode('a.md', '# A'), fileNode('b.md', '# B')]),
+      fileNode('gone.md', '# Gone'),
+      fileNode('keep.md', '# Keep')
+    ]);
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const manager = new LocalWorkspaceManager({ store, now: () => 300 });
+    const linked = await manager.linkLiveDirectory({
+      directoryPicker: async () => asDirectoryHandle(createMockDirectoryHandle(root, permission))
+    });
+    if (!linked) throw new Error('expected workspace');
+    const workspaceId = linked.workspace.id;
+
+    const sub = root.children.get('sub') as MockDirectory;
+    sub.unreadable = true;
+    root.children.delete('gone.md');
+
+    const refreshed = await manager.refreshLiveWorkspace(workspaceId);
+    expect(refreshed).not.toBeNull();
+    if (!refreshed) return;
+    expect(refreshed.removed).toEqual(['gone.md']);
+    expect(refreshed.skipped).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ relativePath: 'sub', reason: 'read-error' })
+      ])
+    );
+    expect(await store.getFile(workspaceId, 'gone.md')).toBeNull();
+    expect(await store.getFile(workspaceId, 'sub/a.md')).not.toBeNull();
+    expect(await store.getFile(workspaceId, 'sub/b.md')).not.toBeNull();
+    expect(await store.getFile(workspaceId, 'keep.md')).not.toBeNull();
+    const tree = refreshed.workspace.tree;
+    expect(
+      tree.find((entry) => entry.name === 'sub')?.children?.map((entry) => entry.name)
+    ).toEqual(['a.md', 'b.md']);
+    expect(tree.find((entry) => entry.name === 'gone.md')).toBeUndefined();
+  });
+
+  it('does not delete cached files when the root directory cannot be enumerated', async () => {
+    const permission = {
+      query: 'granted' as PermissionState,
+      request: 'granted' as PermissionState
+    };
+    const root = directoryNode('Books', [fileNode('a.md', '# A')]);
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const manager = new LocalWorkspaceManager({ store, now: () => 400 });
+    const linked = await manager.linkLiveDirectory({
+      directoryPicker: async () => asDirectoryHandle(createMockDirectoryHandle(root, permission))
+    });
+    if (!linked) throw new Error('expected workspace');
+    const workspaceId = linked.workspace.id;
+
+    root.unreadable = true;
+    const refreshed = await manager.refreshLiveWorkspace(workspaceId);
+    expect(refreshed).not.toBeNull();
+    if (!refreshed) return;
+    expect(refreshed.removed).toEqual([]);
+    expect(refreshed.skipped).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ relativePath: 'Books', reason: 'read-error' })
+      ])
+    );
+    expect(await store.getFile(workspaceId, 'a.md')).not.toBeNull();
+    expect(refreshed.workspace.tree.map((entry) => entry.name)).toEqual(['a.md']);
   });
 });
 
