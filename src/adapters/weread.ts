@@ -1,4 +1,5 @@
 import type {
+  ChapterItem,
   ContentBlock,
   NativeSidebarOptions,
   SourceAdapter,
@@ -142,6 +143,16 @@ function applyMaskAttributes(getDisguisedTitle: (index: number) => string): void
   });
 }
 
+function getCatalogItems(): HTMLElement[] {
+  return Array.from(
+    document.querySelectorAll<HTMLElement>('.readerCatalog_list .readerCatalog_list_item')
+  );
+}
+
+function readCatalogItemTitle(item: Element): string {
+  return item.querySelector('.readerCatalog_list_item_title_text')?.textContent?.trim() || '';
+}
+
 export const wereadAdapter: SourceAdapter = {
   id: 'weread',
   name: '微信读书 (WeRead)',
@@ -172,6 +183,21 @@ export const wereadAdapter: SourceAdapter = {
       '.renderTargetPageInfo_footer_pageNum, .readerFooter_progress, .readerCatalog_list_item_selected .readerCatalog_list_item_meta_progress'
     );
     return pageNumEl?.textContent ? pageNumEl.textContent.replace(/\s+/g, ' ').trim() : '';
+  },
+
+  getChapters(): ChapterItem[] {
+    return getCatalogItems().map((item, index) => ({
+      index,
+      title: readCatalogItemTitle(item) || `第 ${index + 1} 章`,
+      active: item.classList.contains('readerCatalog_list_item_selected')
+    }));
+  },
+
+  selectChapter(index: number): void {
+    const item = getCatalogItems()[index];
+    if (!item) return;
+    const clickTarget = item.querySelector<HTMLElement>('.readerCatalog_list_item_inner') ?? item;
+    clickTarget.click();
   },
 
   mountNativeChapterSidebar({

@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { registerBuiltinAdapters } from '../src/adapters';
 import { extractTweetCard } from '../src/adapters/twitter';
+import { wereadAdapter } from '../src/adapters/weread';
 import { AdapterRegistry } from '../src/core/adapter-registry';
 import type { SourceAdapter } from '../src/types/adapter';
 
@@ -43,6 +44,59 @@ describe('AdapterRegistry & built-in adapters', () => {
     registerBuiltinAdapters(registry);
     registerBuiltinAdapters(registry);
     expect(registry.listAdapters()).toHaveLength(3);
+  });
+
+  it('exposes WeRead native catalog chapters and routes selection through catalog clicks', () => {
+    const list = document.createElement('div');
+    list.className = 'readerCatalog_list';
+    const makeItem = (title: string, selected: boolean) => {
+      const li = document.createElement('div');
+      li.className = selected
+        ? 'readerCatalog_list_item readerCatalog_list_item_selected'
+        : 'readerCatalog_list_item';
+      const inner = document.createElement('div');
+      inner.className = 'readerCatalog_list_item_inner';
+      const text = document.createElement('span');
+      text.className = 'readerCatalog_list_item_title_text';
+      text.textContent = title;
+      inner.appendChild(text);
+      li.appendChild(inner);
+      list.appendChild(li);
+    };
+    makeItem('第一章', true);
+    makeItem('第二章', false);
+    document.body.appendChild(list);
+
+    const onChapterWillChange = vi.fn();
+    const clearCanvasCache = vi.fn();
+    window.addEventListener('__cx_clear_canvas_cache__', clearCanvasCache);
+    try {
+      expect(wereadAdapter.getChapters?.()).toEqual([
+        { index: 0, title: '第一章', active: true },
+        { index: 1, title: '第二章', active: false }
+      ]);
+
+      const mounted = wereadAdapter.mountNativeChapterSidebar?.({
+        slotEl: null,
+        isMasked: false,
+        getDisguisedTitle: (index) => `会话 ${index}`,
+        onChapterWillChange
+      });
+      expect(mounted).toBe(true);
+
+      wereadAdapter.selectChapter?.(1);
+      expect(onChapterWillChange).toHaveBeenCalledWith('第二章', 1, false);
+      expect(clearCanvasCache).toHaveBeenCalledTimes(1);
+
+      wereadAdapter.selectChapter?.(0);
+      expect(onChapterWillChange).toHaveBeenLastCalledWith('第一章', 0, true);
+      expect(clearCanvasCache).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('__cx_clear_canvas_cache__', clearCanvasCache);
+      list.remove();
+      document.getElementById('cx-weread-dock-style')?.remove();
+      document.documentElement.classList.remove('cx-wr-dock-visible', 'cx-wr-mask-titles');
+    }
   });
 
   it('extracts tweet cards with handle, timestamp, text, and non-avatar media', () => {

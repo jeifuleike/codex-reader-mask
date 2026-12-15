@@ -106,6 +106,8 @@ describe('ReaderApp UI integration', () => {
     document.documentElement.className = '';
     document.documentElement.removeAttribute('style');
     document.title = '';
+    Reflect.deleteProperty(navigator, 'clipboard');
+    Reflect.deleteProperty(document, 'execCommand');
     (globalThis as { chrome?: unknown }).chrome = undefined;
     localStorage.clear();
     vi.restoreAllMocks();
@@ -751,5 +753,298 @@ describe('ReaderApp UI integration', () => {
     window.dispatchEvent(new Event('blur'));
     await flush();
     expect(open()).toBe(true);
+  });
+
+  it('supports J/K/Space/[/] keyboard reading flow and ignores editable targets', async () => {
+    installChromeSettings({ typewriterCharsPerFrame: 0 });
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+    const next = vi.fn();
+    const prev = vi.fn();
+    const selectChapter = vi.fn();
+    const mockAdapter: SourceAdapter = {
+      id: 'mock-site',
+      name: 'Mock Reader',
+      mode: 'reader',
+      match: () => true,
+      start: (emit) => {
+        emitRef.current = emit;
+      },
+      next,
+      prev,
+      getCurrentChapter: () => '第一章',
+      getChapters: () => [
+        { index: 0, title: '第一章', active: true },
+        { index: 1, title: '第二章' }
+      ],
+      selectChapter
+    };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={mockAdapter} />, root);
+    await flush();
+
+    emitRef.current!([{ type: 'p', text: 'Body paragraph' }]);
+    await flush();
+
+    const scrollArea = root.querySelector<HTMLElement>('#cx-chat-scroll')!;
+    const scrollBy = vi.fn();
+    Object.defineProperty(scrollArea, 'scrollHeight', { configurable: true, value: 2000 });
+    Object.defineProperty(scrollArea, 'clientHeight', { configurable: true, value: 1000 });
+    Object.defineProperty(scrollArea, 'scrollTop', {
+      configurable: true,
+      writable: true,
+      value: 0
+    });
+    scrollArea.scrollBy = scrollBy;
+
+    const press = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent('keydown', {
+        bubbles: true,
+        cancelable: true,
+        ...init
+      });
+      window.dispatchEvent(event);
+      return event;
+    };
+
+    const jDown = press({ code: 'KeyJ' });
+    expect(jDown.defaultPrevented).toBe(true);
+    expect(scrollBy).toHaveBeenLastCalledWith({ top: 450, behavior: 'smooth' });
+
+    press({ code: 'ArrowUp' });
+    expect(scrollBy).toHaveBeenLastCalledWith({ top: -450, behavior: 'smooth' });
+
+    const shiftSpace = press({ code: 'Space', shiftKey: true });
+    expect(shiftSpace.defaultPrevented).toBe(true);
+    expect(scrollBy).toHaveBeenLastCalledWith({ top: -450, behavior: 'smooth' });
+
+    press({ code: 'Space' });
+    expect(scrollBy).toHaveBeenLastCalledWith({ top: 450, behavior: 'smooth' });
+
+    // Bracket keys switch chapters once chapters are loaded.
+    press({ code: 'BracketRight' });
+    await flush();
+    expect(selectChapter).toHaveBeenCalledWith(1);
+
+    press({ code: 'BracketLeft' });
+    await flush();
+    expect(selectChapter).toHaveBeenCalledWith(0);
+
+    // Typing in the composer textarea must never scroll or switch chapters.
+    const scrollCalls = scrollBy.mock.calls.length;
+    const nextCalls = next.mock.calls.length;
+    const selectCalls = selectChapter.mock.calls.length;
+    const textarea = root.querySelector<HTMLTextAreaElement>('#cx-composer-input')!;
+    for (const code of ['KeyJ', 'KeyK', 'Space', 'BracketLeft', 'BracketRight']) {
+      textarea.dispatchEvent(
+        new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true })
+      );
+    }
+    await flush();
+    expect(scrollBy.mock.calls.length).toBe(scrollCalls);
+    expect(next.mock.calls.length).toBe(nextCalls);
+    expect(selectChapter.mock.calls.length).toBe(selectCalls);
+
+    // Reaching the bottom with no active stream triggers the next segment.
+    (scrollArea as unknown as { scrollTop: number }).scrollTop = 1000;
+    press({ code: 'KeyJ' });
+    await flush();
+    expect(next).toHaveBeenCalledTimes(1);
+
+    // Unmounting removes the keyboard listener cleanly.
+    const afterLoad = scrollBy.mock.calls.length;
+    render(null, root);
+    root.remove();
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { code: 'KeyJ', bubbles: true, cancelable: true })
+    );
+    expect(scrollBy.mock.calls.length).toBe(afterLoad);
+  });
+
+  it('leaves Space activation to focused interactive controls while keeping reading-surface shortcuts', async () => {
+    installChromeSettings({ typewriterCharsPerFrame: 0 });
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+    const cardClick = vi.fn();
+    const mockAdapter: SourceAdapter = {
+      ...makeAdapter('mock-site', emitRef),
+      getChapters: () => [
+        { index: 0, title: '第一章', active: true },
+        { index: 1, title: '第二章' }
+      ],
+      selectChapter: vi.fn()
+    };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={mockAdapter} />, root);
+    await flush();
+
+    emitRef.current!([
+      { type: 'p', text: 'Body paragraph' },
+      { type: 'card', title: 'Card title', summary: 'Card body', onClick: cardClick }
+    ]);
+    await flush();
+
+    const scrollArea = root.querySelector<HTMLElement>('#cx-chat-scroll')!;
+    const scrollBy = vi.fn();
+    Object.defineProperty(scrollArea, 'scrollHeight', { configurable: true, value: 2000 });
+    Object.defineProperty(scrollArea, 'clientHeight', { configurable: true, value: 1000 });
+    Object.defineProperty(scrollArea, 'scrollTop', {
+      configurable: true,
+      writable: true,
+      value: 0
+    });
+    scrollArea.scrollBy = scrollBy;
+
+    const interactiveTargets = [
+      root.querySelector<HTMLElement>('.cx-mask-toggle-btn')!,
+      root.querySelector<HTMLElement>('.cx-header-btn span')!,
+      root.querySelector<HTMLElement>('#cx-edge-top')!,
+      root.querySelector<HTMLElement>('.cx-copy-btn')!,
+      root.querySelector<HTMLElement>('#cx-sidebar-toggle')!,
+      root.querySelector<HTMLElement>('.cx-card-title')!
+    ];
+
+    for (const target of interactiveTargets) {
+      const event = new KeyboardEvent('keydown', {
+        key: ' ',
+        code: 'Space',
+        bubbles: true,
+        cancelable: true
+      });
+      target.dispatchEvent(event);
+      expect(scrollBy).not.toHaveBeenCalled();
+    }
+    expect(cardClick).toHaveBeenCalledTimes(1);
+
+    const feed = root.querySelector<HTMLElement>('#cx-chat-feed')!;
+    const feedSpace = new KeyboardEvent('keydown', {
+      key: ' ',
+      code: 'Space',
+      bubbles: true,
+      cancelable: true
+    });
+    feed.dispatchEvent(feedSpace);
+    expect(feedSpace.defaultPrevented).toBe(true);
+    expect(scrollBy).toHaveBeenCalledWith({ top: 450, behavior: 'smooth' });
+  });
+
+  it('finishes the active typewriter stream on Space before scrolling', async () => {
+    installChromeSettings({ typewriterCharsPerFrame: 1 });
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('mock-site', emitRef)} />, root);
+    await flush();
+
+    emitRef.current!([{ type: 'p', text: 'A long streaming paragraph '.repeat(40) }]);
+    await flush();
+
+    const scrollArea = root.querySelector<HTMLElement>('#cx-chat-scroll')!;
+    const scrollBy = vi.fn();
+    Object.defineProperty(scrollArea, 'scrollHeight', { configurable: true, value: 2000 });
+    Object.defineProperty(scrollArea, 'clientHeight', { configurable: true, value: 1000 });
+    Object.defineProperty(scrollArea, 'scrollTop', {
+      configurable: true,
+      writable: true,
+      value: 0
+    });
+    scrollArea.scrollBy = scrollBy;
+
+    expect(root.querySelector('.cx-cursor')).not.toBeNull();
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { code: 'Space', bubbles: true, cancelable: true })
+    );
+    await flush();
+
+    expect(root.querySelector('.cx-cursor')).toBeNull();
+    expect(root.textContent).toContain('A long streaming paragraph');
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+
+  it('renders a dynamic token context disguise and keeps readable page counts when mask is off', async () => {
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+    const mockAdapter: SourceAdapter = {
+      ...makeAdapter('mock-site', emitRef),
+      getPageInfo: () => '5/10'
+    };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={mockAdapter} />, root);
+    await flush();
+
+    const footer = () => root.querySelector<HTMLElement>('#cx-footer-page');
+    expect(footer()?.textContent).toContain('ctx 0 / 128k');
+    expect(root.querySelector('.cx-ctx-meter')).not.toBeNull();
+    expect(root.querySelector('.cx-ctx-meter-fill')?.getAttribute('style')).toContain('width: 0');
+
+    emitRef.current!([{ type: 'p', text: 'Token context payload '.repeat(200) }]);
+    await flush();
+
+    const maskedText = footer()?.textContent ?? '';
+    expect(maskedText).toContain('ctx ');
+    expect(maskedText).toContain('/ 128k');
+    expect(maskedText).not.toContain('ctx 0 / 128k');
+    expect(root.textContent).toContain('sandbox · live');
+    expect(root.querySelector('.cx-ctx-meter-fill')?.getAttribute('style')).not.toContain(
+      'width: 0%'
+    );
+
+    root.querySelector<HTMLButtonElement>('.cx-mask-toggle-btn')?.click();
+    await flush();
+    expect(footer()?.textContent).toContain('已读 1 页');
+    expect(root.querySelector('.cx-ctx-meter')).toBeNull();
+  });
+
+  it('copies the current reply as plain text with toast and degrades without clipboard API', async () => {
+    installChromeSettings({ typewriterCharsPerFrame: 0 });
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true
+    });
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('mock-site', emitRef)} />, root);
+    await flush();
+
+    emitRef.current!([
+      { type: 'h', text: 'Heading text' },
+      { type: 'p', text: 'Paragraph text' }
+    ]);
+    await flush();
+
+    const copyBtn = root.querySelector<HTMLButtonElement>('.cx-copy-btn');
+    expect(copyBtn?.textContent).toContain('Copy');
+    copyBtn?.click();
+    await flush();
+
+    expect(writeText).toHaveBeenCalledWith('Heading text\n\nParagraph text');
+    expect(copyBtn?.textContent).toContain('Copied');
+    expect(root.querySelector('#cx-toast')?.textContent).toContain('已复制');
+
+    // Without a clipboard API, fall back to execCommand and never throw.
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, 'execCommand', {
+      value: execCommand,
+      configurable: true
+    });
+    copyBtn?.click();
+    await flush();
+    expect(execCommand).toHaveBeenCalledWith('copy');
+
+    Object.defineProperty(document, 'execCommand', { value: undefined, configurable: true });
+    copyBtn?.click();
+    await flush();
+    expect(root.querySelector('#cx-toast')?.textContent).toContain('复制失败');
   });
 });

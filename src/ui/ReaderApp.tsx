@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { createDisguisedTitle } from '../config/disguise';
 import {
   buildUserPrompt,
@@ -54,6 +54,52 @@ export interface ReaderAppProps {
 const DEFAULT_TOP_HINT = '↑ 加载更早上下文';
 const DEFAULT_BOTTOM_HINT = '↓ 继续输出';
 
+function isEditableTarget(target: Element | null): boolean {
+  if (!target) return false;
+  return (
+    (target instanceof HTMLElement && target.isContentEditable) ||
+    target.tagName === 'INPUT' ||
+    target.tagName === 'TEXTAREA' ||
+    target.tagName === 'SELECT' ||
+    !!target.closest('[contenteditable="true"]')
+  );
+}
+
+const INTERACTIVE_CONTROL_SELECTOR =
+  'button, a[href], input, select, textarea, summary, [role="button"], [role="link"], [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
+
+function isInteractiveTarget(target: Element | null): boolean {
+  if (!target) return false;
+  return Boolean(target.closest(INTERACTIVE_CONTROL_SELECTOR));
+}
+
+function estimateContextTokens(pages: readonly PageRecord[], adapter: SourceAdapter): number {
+  let chars = 0;
+  for (const page of pages) {
+    chars += page.userPrompt.length;
+    for (const block of page.blocks) {
+      if (block.type === 'card') {
+        chars +=
+          (block.title?.length ?? 0) + (block.summary?.length ?? 0) + (block.meta?.length ?? 0);
+      } else {
+        chars += block.text.length;
+      }
+    }
+  }
+  const localEstimate = Math.ceil(chars / 4) + pages.length * 120;
+  const pageInfo = String(adapter.getPageInfo?.() || '');
+  const progressMatch = pageInfo.match(/(\d+)\s*\/\s*(\d+)/);
+  if (progressMatch) {
+    const current = Number(progressMatch[1]);
+    const total = Number(progressMatch[2]);
+    if (Number.isFinite(current) && Number.isFinite(total) && total > 0) {
+      const ratio = Math.max(0, Math.min(1, current / total));
+      return Math.round(localEstimate * (0.5 + 0.5 * ratio));
+    }
+  }
+  return localEstimate;
+}
+
 export function ReaderApp({ adapter }: ReaderAppProps) {
   const mode = adapter.mode || 'reader';
 
@@ -68,6 +114,7 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
   );
   const isMaskChapters = settings.maskChapters;
   const charsPerFrame = settings.typewriterCharsPerFrame;
+  const contextTokens = useMemo(() => estimateContextTokens(pages, adapter), [pages, adapter]);
   const [isHidden, setIsHidden] = useState(false);
   const [isBossOpen, setIsBossOpen] = useState(false);
   const [pagingLocked, setPagingLocked] = useState(false);
@@ -181,6 +228,13 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
       }
     }
     return finishedAny;
+  }, []);
+
+  const hasActiveStream = useCallback((): boolean => {
+    for (const ctrl of streamControllersRef.current.values()) {
+      if (ctrl.isStreaming()) return true;
+    }
+    return false;
   }, []);
 
   const registerStream = useCallback((sig: string, ctrl: TypewriterController | null) => {
@@ -540,6 +594,51 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
     setIsHidden((prev) => !prev);
   }, []);
 
+  const scrollFeedStep = useCallback(
+    (direction: 'up' | 'down') => {
+      const scrollArea = scrollAreaRef.current;
+      if (!scrollArea) {
+        if (direction === 'down' && !hasActiveStream()) requestNextSegment();
+        return;
+      }
+
+      const atBottom =
+        scrollArea.scrollTop + scrollArea.clientHeight >= scrollArea.scrollHeight - 12;
+      if (direction === 'down' && atBottom) {
+        if (!hasActiveStream()) requestNextSegment();
+        return;
+      }
+
+      const step = Math.max(120, Math.round(scrollArea.clientHeight * 0.45));
+      scrollArea.scrollBy({
+        top: direction === 'down' ? step : -step,
+        behavior: 'smooth'
+      });
+    },
+    [hasActiveStream, requestNextSegment]
+  );
+
+  const switchChapter = useCallback(
+    (delta: number): boolean => {
+      const list = chaptersRef.current.filter((ch) => !ch.synthetic);
+      if (list.length === 0) return false;
+
+      const currentNorm = normalizeTitle(currentChapterRef.current);
+      let activeIdx = list.findIndex((ch) => normalizeTitle(ch.title) === currentNorm);
+      if (activeIdx === -1) activeIdx = list.findIndex((ch) => ch.active);
+      const nextIdx = activeIdx === -1 ? (delta > 0 ? 0 : list.length - 1) : activeIdx + delta;
+      if (nextIdx < 0 || nextIdx >= list.length) {
+        showToast(delta > 0 ? '已是最后一章' : '已是第一章');
+        return true;
+      }
+
+      const target = list[nextIdx];
+      handleChapterSelected(target.title, target.index, false, true);
+      return true;
+    },
+    [handleChapterSelected, showToast]
+  );
+
   // Mount lifecycle: host classes, title/favicon spoofing, theme, native sidebar, adapter start, settings sync
   useEffect(() => {
     document.documentElement.classList.add('cx-app-open');
@@ -628,19 +727,15 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
   }, [adapter, settings.maskChapters, shellVisible]);
 
   // Global shortcuts: Alt+Q (Boss Key), Alt+D (Raw page toggle), Cmd/Ctrl+K (New chat), double Esc (Boss Key)
+  // Reader-only shortcuts: J/K/Arrows scroll, Space finishes stream or scrolls, [ / ] switch chapters.
   useEffect(() => {
     let lastEscAt = 0;
     const DOUBLE_ESC_WINDOW_MS = 400;
 
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target instanceof Element ? e.target : null;
-      const isEditableTarget =
-        !!target &&
-        ((target instanceof HTMLElement && target.isContentEditable) ||
-          target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          !!target.closest('[contenteditable="true"]'));
+      const editableTarget = isEditableTarget(target);
+      const interactiveTarget = isInteractiveTarget(target);
 
       if (e.key === 'Escape' || e.code === 'Escape') {
         // Held-key repeats must not count as additional physical presses.
@@ -669,11 +764,47 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
         !e.shiftKey &&
         e.code === 'KeyK' &&
         shellVisibleRef.current &&
-        !isEditableTarget
+        !editableTarget
       ) {
         e.preventDefault();
         handleNewChat();
         return;
+      }
+
+      if (
+        !e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.isComposing &&
+        shellVisibleRef.current &&
+        !isBossRef.current &&
+        !editableTarget &&
+        !interactiveTarget
+      ) {
+        let handled = false;
+        if (!e.shiftKey && (e.code === 'KeyJ' || e.code === 'ArrowDown')) {
+          scrollFeedStep('down');
+          handled = true;
+        } else if (!e.shiftKey && (e.code === 'KeyK' || e.code === 'ArrowUp')) {
+          scrollFeedStep('up');
+          handled = true;
+        } else if (e.code === 'Space') {
+          if (e.shiftKey) {
+            scrollFeedStep('up');
+          } else if (!finishAllStreams()) {
+            scrollFeedStep('down');
+          }
+          handled = true;
+        } else if (!e.shiftKey && e.code === 'BracketLeft') {
+          handled = switchChapter(-1);
+        } else if (!e.shiftKey && e.code === 'BracketRight') {
+          handled = switchChapter(1);
+        }
+
+        if (handled) {
+          e.preventDefault();
+          return;
+        }
       }
 
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
@@ -689,7 +820,14 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [handleNewChat, handleToggleBoss, handleToggleRaw]);
+  }, [
+    finishAllStreams,
+    handleNewChat,
+    handleToggleBoss,
+    handleToggleRaw,
+    scrollFeedStep,
+    switchChapter
+  ]);
 
   // Optional Boss Key auto-open when the tab loses focus or the page is hidden.
   useEffect(() => {
@@ -785,6 +923,7 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
       <div id="cx-app">
         <Sidebar
           pageCount={pages.length}
+          contextTokens={contextTokens}
           isMaskChapters={isMaskChapters}
           usesNativeSidebar={usesNativeSidebar}
           chapters={chapters}
@@ -823,6 +962,7 @@ export function ReaderApp({ adapter }: ReaderAppProps) {
                   isCurrent={record.sig === currentSig}
                   charsPerFrame={charsPerFrame}
                   onRegisterStream={registerStream}
+                  onNotify={showToast}
                 />
               ))}
 

@@ -4,6 +4,7 @@ import type { ChapterItem } from '../../types/adapter';
 
 interface SidebarProps {
   pageCount: number;
+  contextTokens: number;
   isMaskChapters: boolean;
   usesNativeSidebar: boolean;
   chapters: readonly ChapterItem[];
@@ -14,8 +15,20 @@ interface SidebarProps {
   onSelectChapter: (title: string, index: number, isCurrent: boolean) => void;
 }
 
+const CONTEXT_WINDOW_TOKENS = 128_000;
+
+function formatTokenCount(tokens: number): string {
+  const safe = Math.max(0, Math.round(tokens));
+  if (safe >= 1000) {
+    const k = safe / 1000;
+    return k >= 100 ? `${Math.round(k)}k` : `${k.toFixed(1)}k`;
+  }
+  return String(safe);
+}
+
 export function Sidebar({
   pageCount,
+  contextTokens,
   isMaskChapters,
   usesNativeSidebar,
   chapters,
@@ -95,13 +108,40 @@ export function Sidebar({
       </div>
 
       <div class="cx-sidebar-footer">
-        <span class="cx-footer-workspace">
-          <span class="cx-status-dot" />
-          {isMaskChapters ? 'codex-workspace' : 'workspace'}
-        </span>
-        <span id="cx-footer-page" class={isMaskChapters ? 'cx-footer-status' : undefined}>
-          {isMaskChapters ? `sandbox · live · ctx ${pageCount}` : `已读 ${pageCount} 页`}
-        </span>
+        <div class="cx-footer-topline">
+          <span class="cx-footer-workspace">
+            <span class="cx-status-dot" />
+            {isMaskChapters ? 'codex-workspace' : 'workspace'}
+          </span>
+          {isMaskChapters && <span class="cx-footer-live">sandbox · live</span>}
+        </div>
+        {isMaskChapters ? (
+          <div class="cx-footer-context">
+            <span id="cx-footer-page" class="cx-footer-status">
+              ctx {formatTokenCount(contextTokens)} / 128k
+            </span>
+            <span
+              class="cx-ctx-meter"
+              role="progressbar"
+              tabIndex={-1}
+              aria-valuemin={0}
+              aria-valuemax={CONTEXT_WINDOW_TOKENS}
+              aria-valuenow={Math.min(Math.round(contextTokens), CONTEXT_WINDOW_TOKENS)}
+              aria-label="Context window usage"
+            >
+              <span
+                class="cx-ctx-meter-fill"
+                style={{
+                  width: `${Math.min(100, (contextTokens / CONTEXT_WINDOW_TOKENS) * 100).toFixed(1)}%`
+                }}
+              />
+            </span>
+          </div>
+        ) : (
+          <span id="cx-footer-page" class="cx-footer-pages">
+            已读 {pageCount} 页
+          </span>
+        )}
       </div>
     </aside>
   );
