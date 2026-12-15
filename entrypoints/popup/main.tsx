@@ -63,12 +63,31 @@ export interface PopupAppProps {
   detectActiveUrl?: () => Promise<string | null>;
   loadSettingsImpl?: () => Promise<ReaderSettings>;
   saveSettingsImpl?: (patch: Partial<ReaderSettings>) => Promise<ReaderSettings>;
+  openLocalReaderImpl?: () => void;
+}
+
+function openLocalReaderPage(): void {
+  if (typeof chrome !== 'undefined' && chrome.runtime?.getURL) {
+    const url = chrome.runtime.getURL('/local-reader.html');
+    if (chrome.tabs?.create) {
+      chrome.tabs.create({ url });
+      return;
+    }
+    if (typeof window !== 'undefined' && typeof window.open === 'function') {
+      window.open(url, '_blank', 'noopener');
+    }
+    return;
+  }
+  if (typeof window !== 'undefined' && typeof window.open === 'function') {
+    window.open('/local-reader.html', '_blank', 'noopener');
+  }
 }
 
 export function PopupApp({
   detectActiveUrl = detectActiveTabUrl,
   loadSettingsImpl = loadSettingsOrThrow,
-  saveSettingsImpl = saveSettingsOrThrow
+  saveSettingsImpl = saveSettingsOrThrow,
+  openLocalReaderImpl = openLocalReaderPage
 }: PopupAppProps) {
   const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_SETTINGS);
   const [settingsError, setSettingsError] = useState<string | null>(null);
@@ -354,6 +373,16 @@ export function PopupApp({
             ))}
           </div>
         </div>
+      </div>
+
+      <div class="popup-card">
+        <button
+          type="button"
+          class="popup-action popup-local-reader"
+          onClick={() => openLocalReaderImpl()}
+        >
+          打开本地工作区（MD / TXT / EPUB / 文件夹）
+        </button>
       </div>
 
       <UpdatePanel />

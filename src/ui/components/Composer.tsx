@@ -6,9 +6,10 @@ interface ComposerProps {
   pagingLocked: boolean;
   onPrev: () => void;
   onNext: (customPrompt?: string) => void;
+  onAttachClick?: () => void;
 }
 
-export function Composer({ mode, pagingLocked, onPrev, onNext }: ComposerProps) {
+export function Composer({ mode, pagingLocked, onPrev, onNext, onAttachClick }: ComposerProps) {
   const [text, setText] = useState('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -50,7 +51,7 @@ export function Composer({ mode, pagingLocked, onPrev, onNext }: ComposerProps) 
       </div>
 
       <div class="cx-composer">
-        <button type="button" class="cx-composer-plus" aria-label="Attach">
+        <button type="button" class="cx-composer-plus" aria-label="Attach" onClick={onAttachClick}>
           +
         </button>
         <textarea

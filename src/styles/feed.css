@@ -387,3 +387,111 @@
   outline: 1px solid var(--cx-accent);
   outline-offset: 2px;
 }
+
+/* Structured Markdown blocks: code cards, quotes, lists, inline code/bold */
+
+.cx-code-card {
+  margin: 0 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--cx-border);
+  background: var(--cx-bg-code);
+  overflow: hidden;
+}
+
+.cx-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--cx-border);
+  background: var(--cx-bg-surface);
+}
+
+.cx-code-lang {
+  font-family: var(--cx-font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--cx-text-muted);
+  user-select: none;
+}
+
+.cx-code-copy {
+  border: 1px solid var(--cx-border);
+  background: transparent;
+  color: var(--cx-text-muted);
+  font-family: var(--cx-font-mono);
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.cx-code-copy:hover {
+  color: var(--cx-text);
+  background: var(--cx-bg-hover);
+  border-color: var(--cx-accent);
+}
+
+.cx-code-pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-family: var(--cx-font-mono);
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--cx-text-body);
+  scrollbar-width: thin;
+  scrollbar-color: var(--cx-scroll-thumb) transparent;
+}
+
+.cx-code-pre code {
+  font-family: inherit;
+  white-space: pre;
+}
+
+.cx-assistant-content blockquote.cx-quote {
+  margin: 0 0 14px;
+  padding: 2px 0 2px 14px;
+  border-left: 3px solid var(--cx-accent);
+  color: var(--cx-text-muted);
+  white-space: pre-wrap;
+}
+
+.cx-assistant-content ul,
+.cx-assistant-content ol {
+  margin: 0 0 14px;
+  padding-left: 22px;
+  color: var(--cx-text-body);
+}
+
+.cx-assistant-content li {
+  margin: 4px 0;
+  line-height: inherit;
+}
+
+.cx-assistant-content li + li {
+  margin-top: 6px;
+}
+
+.cx-list-continuation p {
+  margin: 0 0 4px;
+}
+
+.cx-inline-code {
+  font-family: var(--cx-font-mono);
+  font-size: 0.9em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--cx-bg-surface);
+  border: 1px solid var(--cx-border);
+  color: var(--cx-text);
+}
+
+.cx-assistant-content strong {
+  color: var(--cx-text);
+  font-weight: 600;
+}

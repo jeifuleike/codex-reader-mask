@@ -6,6 +6,8 @@
 
 ### 新增
 
+- 新增扩展内置本地阅读器页面（WXT unlisted page `local-reader.html`）与 `LocalBookAdapter`：支持单文件 `.md` / `.txt` / `.epub` 与文件夹工作区（模式 A 快照上传、模式 B `showDirectoryPicker` 本地目录句柄实时关联），提供 Files / Outline 双视图工作区抽屉、多级目录树与文件名过滤、整页拖放导入、单文件与跨文件平滑连读、底部输入框全工作区检索与命中卡片跳转，并在每次翻页 / 切章 / 切文件时持久化进度与 `lastActiveFilePath`。
+- `MessageTurn` 升级为纯 JSX 安全渲染 Markdown 结构块：深色代码卡片带语言标签与一键 `Copy`、引用竖线样式、`<ul>` / `<ol>` 列表，以及行内代码 / 加粗解析，全程不使用 `innerHTML` / `dangerouslySetInnerHTML`；`Composer` 支持可选 `onAttachClick` 激活 `+` 附件按钮，Popup 新增「打开本地工作区（MD / TXT / EPUB / 文件夹）」直达入口。
 - 新增纯原生零依赖 EPUB 解析器：基于浏览器 / Node 原生 `DecompressionStream('deflate-raw')` 解析 ZIP 中央目录并支持 Stored（0）与 Deflate（8）条目，读取 `META-INF/container.xml` 定位 OPF，解析书名、manifest 与 spine 阅读顺序；章节标题优先取 `toc.ncx` / EPUB3 `nav.xhtml`，回退到章节 XHTML 的 `<h1>` / `<h2>` / `<title>`，正文以纯文本 `ContentBlock[]` 安全提取并复用 TXT 分页逻辑；新增统一入口 `parseLocalBookFile` 按后缀分发 TXT / Markdown / EPUB，并对损坏压缩包抛出中文错误提示。
 - 键盘流阅读操控：正文区支持 `J` / `ArrowDown` 与 `K` / `ArrowUp` 平滑翻屏 45%，到底自动触发下一段；`Space` 可秒出当前打字机段落或向下翻屏，`Shift + Space` 向上翻屏；`[` / `]` 在有章节目录时切换上一章 / 下一章。焦点位于输入框 / 可编辑区域或老板键 / 原站态开启时自动屏蔽。
 - 侧边栏底部的阅读进度伪装为 Token Context 指标：根据已加载页面字数与页数（并参考原站可解析的页码进度）动态显示 `ctx 14.2k / 128k` 与极细占用进度条，关闭会话别名时仍显示清晰的已读页数。
@@ -37,6 +39,7 @@
 
 ### 工程与自动化
 
+- 新增 `tests/local-reader-adapter.test.ts`，覆盖 `LocalBookAdapter` 单文件 / 文件夹工作区切换、章节与分页导航、跨文件续翻、工作区检索卡片与跳章、模式 B 实时目录关联 / 刷新 / 重授权，以及进度与 `lastActiveFilePath` 持久化。
 - 扩展 `tests/reader-ui.test.tsx`：覆盖 `J` / `K` / `Arrow` / `Space` / `[` / `]` 键盘流（含底部输入框屏蔽、到底续写与卸载监听清理）、Space 秒出打字机当前段、侧边栏 Token Context 动态指标与别名关闭提示，以及段落 `Copy` 按钮的 Clipboard 成功与降级路径。
 - 补充去敏感化渲染断言与 `Ctrl/Cmd+K` 快捷键单元测试。
 - 新增 Popup 控制面板单测，覆盖当前站点识别、分站开关、主题 / 宽度 / 字号 / 打字机速度同步与降级路径，并补充顶栏侧边栏折叠与原生目录可见性联动的 Vitest 用例。
