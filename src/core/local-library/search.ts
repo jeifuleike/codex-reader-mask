@@ -1,4 +1,6 @@
 import type { ContentBlock } from '../../types/adapter';
+import { flattenWorkspaceFiles } from './folder-scanner';
+import { type LocalLibraryStore, localLibraryStore } from './store';
 import type { LocalFileRecord, LocalSearchResult } from './types';
 
 export const SEARCH_SNIPPET_RADIUS = 36;
@@ -112,4 +114,93 @@ export function searchInBook(
     });
   });
   return results;
+}
+
+export interface WorkspaceSearchResult extends LocalSearchResult {
+  relativePath: string;
+  fileIndex: number;
+  relevance: number;
+}
+
+export interface WorkspaceSearchOptions {
+  store?: LocalLibraryStore;
+}
+
+function normalizeNeedle(keyword: string): string {
+  return keyword.trim().toLowerCase();
+}
+
+function includesNeedle(text: string | undefined, needle: string): boolean {
+  return Boolean(text?.toLowerCase().includes(needle));
+}
+
+export async function searchInWorkspace(
+  workspaceId: string,
+  keyword: string,
+  limit?: number,
+  options: WorkspaceSearchOptions = {}
+): Promise<WorkspaceSearchResult[]> {
+  const needle = normalizeNeedle(keyword);
+  if (!needle) return [];
+  if (typeof limit === 'number' && limit <= 0) return [];
+
+  const store = options.store ?? localLibraryStore;
+  const workspace = await store.getWorkspace(workspaceId);
+  const files = await store.listFiles(workspaceId);
+  if (files.length === 0) return [];
+
+  const filesByPath = new Map(files.map((file) => [file.relativePath, file]));
+  const orderedPaths: string[] = [];
+  if (workspace && workspace.tree.length > 0) {
+    for (const relativePath of flattenWorkspaceFiles(workspace.tree)) {
+      if (filesByPath.has(relativePath) && !orderedPaths.includes(relativePath)) {
+        orderedPaths.push(relativePath);
+      }
+    }
+  }
+  const remaining = files
+    .map((file) => file.relativePath)
+    .filter((relativePath) => !orderedPaths.includes(relativePath))
+    .sort((a, b) => a.localeCompare(b));
+  orderedPaths.push(...remaining);
+
+  const collected: WorkspaceSearchResult[] = [];
+  for (const [fileIndex, relativePath] of orderedPaths.entries()) {
+    const file = filesByPath.get(relativePath);
+    if (!file) continue;
+    const matches = searchInBook(file, keyword);
+    if (matches.length === 0) continue;
+
+    const pathMatch =
+      includesNeedle(file.relativePath, needle) || includesNeedle(file.name, needle);
+    const titleMatch = includesNeedle(file.title, needle);
+    for (const match of matches) {
+      const chapterMatch = includesNeedle(match.chapterTitle, needle);
+      const relevance =
+        matches.length + (pathMatch ? 4 : 0) + (titleMatch ? 3 : 0) + (chapterMatch ? 2 : 0);
+      collected.push({
+        ...match,
+        relativePath,
+        fileIndex,
+        relevance
+      });
+    }
+  }
+
+  collected.sort((a, b) => {
+    if (b.relevance !== a.relevance) return b.relevance - a.relevance;
+    if (a.fileIndex !== b.fileIndex) return a.fileIndex - b.fileIndex;
+    if (a.chapterIndex !== b.chapterIndex) return a.chapterIndex - b.chapterIndex;
+    if (a.pageIndex !== b.pageIndex) return a.pageIndex - b.pageIndex;
+    return a.matchStart - b.matchStart;
+  });
+
+  if (typeof limit === 'number') return collected.slice(0, Math.floor(limit));
+  return collected;
+}
+
+export function fileMatchesKeyword(file: LocalFileRecord, keyword: string): boolean {
+  const needle = normalizeNeedle(keyword);
+  if (!needle) return false;
+  return searchInBook(file, keyword).length > 0;
 }

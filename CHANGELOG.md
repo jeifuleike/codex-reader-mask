@@ -9,6 +9,7 @@
 - 键盘流阅读操控：正文区支持 `J` / `ArrowDown` 与 `K` / `ArrowUp` 平滑翻屏 45%，到底自动触发下一段；`Space` 可秒出当前打字机段落或向下翻屏，`Shift + Space` 向上翻屏；`[` / `]` 在有章节目录时切换上一章 / 下一章。焦点位于输入框 / 可编辑区域或老板键 / 原站态开启时自动屏蔽。
 - 侧边栏底部的阅读进度伪装为 Token Context 指标：根据已加载页面字数与页数（并参考原站可解析的页码进度）动态显示 `ctx 14.2k / 128k` 与极细占用进度条，关闭会话别名时仍显示清晰的已读页数。
 - 新增本地 TXT / Markdown 结构化解析与 IndexedDB 双表书库底座（零新增第三方依赖）：TXT 自动识别 UTF-8 / GB18030 编码并剥离 BOM，支持中英文章节标题识别、无章节时按约 2000 字自动切片为 `Section NN`，单章超过约 1500 字自动分页；Markdown 自动剥离 YAML Frontmatter 并提取标题，支持将围栏代码块、引用、有序 / 无序列表与多级标题解析为安全的 `code` / `quote` / `list` / `h` / `p` 结构化块；新增 `LocalLibraryStore` 以 `workspaces`、`files`、`progressByHash` 三表存储单文件与文件夹工作区，按 `contentHash` 跨设备续读并按章节 / 页码返回上下文摘要检索结果，在不支持 IndexedDB 的环境自动降级为内存 Map。
+- 新增本地文件夹工作区导入引擎（零新增第三方依赖）：支持模式 A（`<input webkitdirectory>` 快照上传与拖拽目录递归收集，按文件写入 IndexedDB 并在同名文件夹重传时增量同步、保留未改动文件阅读进度）与模式 B（`File System Access API` 只读目录句柄关联、权限确认与 `refreshLiveWorkspace` 增量刷新，不支持的环境优雅降级）；自动忽略 `.git`、`node_modules`、`.obsidian`、`.trash`、`__MACOSX` 及隐藏目录/文件，仅收录 `.md` / `.markdown` / `.txt` 并跳过超过 20MB 的大文件，目录树使用 `Intl.Collator('zh-CN', { numeric: true })` 自然排序（子目录优先，`README.md` / `00-入口.md` 置顶）并提供 `flattenWorkspaceFiles` 扁平有序文件列表；新增 `searchInWorkspace` 跨工作区全部文件全文检索，按匹配相关度与文件顺序返回命中条目。
 - `ContentBlock` 向后兼容扩展 `CodeBlock`（`code` / 可选 `lang`）、`QuoteBlock`、`ListBlock`，并为 `h` 块增加可选 `level`，签名计算与正文完全只读渲染均不使用 `innerHTML`。
 - 每条回复的元数据行新增极简 `Copy` 按钮，一键复制当前回复纯文本并弹出轻提示，缺少 Clipboard API 时自动降级为选区复制 / 失败提示。
 - 老板键（BossOverlay）升级到 2.0：内置 5 套高逼真度技术问答场景模板（高并发重试幂等 TypeScript、PostgreSQL 慢查询索引 SQL、Go goroutine 泄漏与 context 取消、Kubernetes OOMKilled 资源配额 YAML、React 竞态请求防抖 Hook），每次打开自动轮换到下一套，避免反复切出同一屏幕露馅；顶栏新增低调用途的 `Next Scene` 手动切换按钮。
@@ -40,6 +41,7 @@
 - 新增 Popup 控制面板单测，覆盖当前站点识别、分站开关、主题 / 宽度 / 字号 / 打字机速度同步与降级路径，并补充顶栏侧边栏折叠与原生目录可见性联动的 Vitest 用例。
 - 新增 `docs/LINEAR_CONTROL_PLANE.md`，说明 Linear + AI 产品经理控制面板与私有云服务器单飞队列的接入方式及参考契约，并在 README 目录树中登记该文档。
 - 新增 `tests/local-library.test.ts`，覆盖 UTF-8 / GBK TXT 解码分章分页、Markdown Frontmatter 剥离与结构化块输出、内容指纹稳定性、IndexedDB 三表初始化 / 内存降级 CRUD、按 `contentHash` 续读与单书上下文检索。
+- 新增 `tests/local-workspace.test.ts`，覆盖目录过滤与 20MB 超大文件跳过、`zh-CN` 中文自然排序（`第2章` / `第10章`、`01-总览` / `02-架构` 与置顶文件）、拖拽目录递归收集、模式 A 快照入库 / 同名重传保留进度、模式 B mock `FileSystemDirectoryHandle` 关联 / 权限确认 / 增量刷新与跨全文件夹关键词检索。
 - 新增 `tests/storage.test.ts`，覆盖旧版存储兼容、数值范围归一化、主题覆写、分站开关与 `chrome.storage` 变更订阅。
 - 扩展 `tests/reader-ui.test.tsx`：覆盖老板键 5 套场景轮换与 `Next Scene` 手动切换、双击 `Esc` 开关（含 `isComposing` 忽略）以及 `autoBossOnBlur` 失焦 / 页面隐藏自动拉起与监听清理。
 
