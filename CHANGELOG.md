@@ -6,6 +6,9 @@
 
 ### 新增
 
+- 键盘流阅读操控：正文区支持 `J` / `ArrowDown` 与 `K` / `ArrowUp` 平滑翻屏 45%，到底自动触发下一段；`Space` 可秒出当前打字机段落或向下翻屏，`Shift + Space` 向上翻屏；`[` / `]` 在有章节目录时切换上一章 / 下一章。焦点位于输入框 / 可编辑区域或老板键 / 原站态开启时自动屏蔽。
+- 侧边栏底部的阅读进度伪装为 Token Context 指标：根据已加载页面字数与页数（并参考原站可解析的页码进度）动态显示 `ctx 14.2k / 128k` 与极细占用进度条，关闭会话别名时仍显示清晰的已读页数。
+- 每条回复的元数据行新增极简 `Copy` 按钮，一键复制当前回复纯文本并弹出轻提示，缺少 Clipboard API 时自动降级为选区复制 / 失败提示。
 - 老板键（BossOverlay）升级到 2.0：内置 5 套高逼真度技术问答场景模板（高并发重试幂等 TypeScript、PostgreSQL 慢查询索引 SQL、Go goroutine 泄漏与 context 取消、Kubernetes OOMKilled 资源配额 YAML、React 竞态请求防抖 Hook），每次打开自动轮换到下一套，避免反复切出同一屏幕露馅；顶栏新增低调用途的 `Next Scene` 手动切换按钮。
 - 新增双击 `Esc` 快捷触发老板键：400ms 内连续两次 `Escape` 拉起遮罩，输入法组合态（`isComposing`）下的 `Esc` 会被忽略；老板键开启时单次 `Esc` 可直接关闭遮罩。
 - `ReaderSettings` 新增 `autoBossOnBlur`（默认 `false`）：开启后窗口失焦（`blur`）或页面隐藏（`visibilitychange` → `hidden`）时自动拉起老板键并同步隐藏原生目录，事件监听在卸载或关闭开关时完整清理。
@@ -30,6 +33,7 @@
 
 ### 工程与自动化
 
+- 扩展 `tests/reader-ui.test.tsx`：覆盖 `J` / `K` / `Arrow` / `Space` / `[` / `]` 键盘流（含底部输入框屏蔽、到底续写与卸载监听清理）、Space 秒出打字机当前段、侧边栏 Token Context 动态指标与别名关闭提示，以及段落 `Copy` 按钮的 Clipboard 成功与降级路径。
 - 补充去敏感化渲染断言与 `Ctrl/Cmd+K` 快捷键单元测试。
 - 新增 Popup 控制面板单测，覆盖当前站点识别、分站开关、主题 / 宽度 / 字号 / 打字机速度同步与降级路径，并补充顶栏侧边栏折叠与原生目录可见性联动的 Vitest 用例。
 - 新增 `docs/LINEAR_CONTROL_PLANE.md`，说明 Linear + AI 产品经理控制面板与私有云服务器单飞队列的接入方式及参考契约，并在 README 目录树中登记该文档。

@@ -1,5 +1,5 @@
-import { useMemo } from 'preact/hooks';
-import type { PageRecord, TextBlock } from '../../types/adapter';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { ContentBlock, PageRecord, TextBlock } from '../../types/adapter';
 import { type TypewriterController, useTypewriter } from '../hooks/useTypewriter';
 import { ContentCard } from './ContentCard';
 
@@ -8,14 +8,64 @@ interface MessageTurnProps {
   isCurrent: boolean;
   charsPerFrame: number;
   onRegisterStream?: (sig: string, controller: TypewriterController | null) => void;
+  onNotify?: (message: string) => void;
+}
+
+function blocksToPlainText(blocks: readonly ContentBlock[]): string {
+  return blocks
+    .map((block) => {
+      if (block.type === 'card') {
+        return [block.title, block.meta, block.summary]
+          .filter((part): part is string => Boolean(part?.trim()))
+          .join('\n');
+      }
+      return block.text;
+    })
+    .filter((part) => part.trim().length > 0)
+    .join('\n\n');
+}
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+  if (clipboard && typeof clipboard.writeText === 'function') {
+    try {
+      await clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to the legacy selection-based copy path.
+    }
+  }
+
+  let textarea: HTMLTextAreaElement | null = null;
+  try {
+    textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const copied =
+      typeof document.execCommand === 'function' && Boolean(document.execCommand('copy'));
+    textarea.remove();
+    textarea = null;
+    return copied;
+  } catch {
+    textarea?.remove();
+    return false;
+  }
 }
 
 export function MessageTurn({
   record,
   isCurrent,
   charsPerFrame,
-  onRegisterStream
+  onRegisterStream,
+  onNotify
 }: MessageTurnProps) {
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasCards = useMemo(() => record.blocks.some((b) => b.type === 'card'), [record.blocks]);
   const textBlocks = useMemo(
     () => (hasCards ? [] : (record.blocks as TextBlock[])),
@@ -34,8 +84,39 @@ export function MessageTurn({
     registerCb
   );
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
   const pageBadgeText = record.pageLabel || `ctx #${record.pageNum}`;
   const thoughtSeconds = 2 + (Math.abs(record.pageNum) % 4);
+
+  const handleCopy = async () => {
+    const plainText = blocksToPlainText(record.blocks);
+    if (!plainText) return;
+    const ok = await copyToClipboard(plainText);
+    if (!ok) {
+      onNotify?.('复制失败，请手动选择文本');
+      return;
+    }
+    setCopied(true);
+    onNotify?.('已复制当前回复');
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopied(false), 1600);
+  };
+
+  const copyButton = (
+    <button
+      type="button"
+      class="cx-copy-btn"
+      title="复制当前回复"
+      onClick={() => void handleCopy()}
+    >
+      {copied ? 'Copied' : 'Copy'}
+    </button>
+  );
 
   return (
     <div
@@ -58,10 +139,12 @@ export function MessageTurn({
               <span>Thought for {thoughtSeconds}s</span>
             </span>
             <span class="cx-page-tag">{pageBadgeText}</span>
+            {copyButton}
           </div>
         ) : (
           <div class="cx-turn-head-inline">
             <span class="cx-page-tag">{pageBadgeText}</span>
+            {copyButton}
           </div>
         )}
 
