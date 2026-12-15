@@ -223,7 +223,7 @@ export function flattenWorkspaceFiles(tree: readonly LocalWorkspaceTreeEntry[]):
 function detectCommonRootName(candidates: readonly RawFileCandidate[]): string | null {
   const roots = new Set<string>();
   for (const candidate of candidates) {
-    if (!candidate.rawPath.includes('/')) continue;
+    if (!candidate.rawPath.includes('/')) return null;
     roots.add(candidate.rawPath.split('/')[0]);
     if (roots.size > 1) return null;
   }
@@ -249,7 +249,8 @@ function finalizeScannedFiles(
   candidates: readonly RawFileCandidate[],
   options: FolderScanOptions = {},
   rawSkipped: readonly FolderSkipRecord[] = [],
-  forcedRootName?: string
+  forcedRootName?: string,
+  allowRootInference = true
 ): ScannedFolder {
   const normalizedCandidates = candidates
     .map((candidate) => ({
@@ -258,7 +259,10 @@ function finalizeScannedFiles(
     }))
     .filter((candidate) => candidate.rawPath.length > 0);
 
-  const rootName = forcedRootName || detectCommonRootName(normalizedCandidates) || undefined;
+  const rootName =
+    forcedRootName ||
+    (allowRootInference ? detectCommonRootName(normalizedCandidates) : null) ||
+    undefined;
   const files: ScannedFolderFile[] = [];
   const skipped = normalizeRawSkipped(rawSkipped, rootName);
   const entries = normalizedCandidates.map((candidate) => ({
@@ -432,6 +436,8 @@ export async function collectFilesFromDataTransfer(
     return normalizeRelativePath(only.entry.name) || undefined;
   })();
 
+  const allowRootInference = captured.length === 1;
+
   for (const drop of captured) {
     if ('entry' in drop) {
       await collectEntry(
@@ -447,7 +453,13 @@ export async function collectFilesFromDataTransfer(
     candidates.push({ file: drop.file, rawPath: drop.file.name });
   }
 
-  return finalizeScannedFiles(candidates, options, rawSkipped, topLevelDirectoryName);
+  return finalizeScannedFiles(
+    candidates,
+    options,
+    rawSkipped,
+    topLevelDirectoryName,
+    allowRootInference
+  );
 }
 
 interface DirectoryHandleIterable {

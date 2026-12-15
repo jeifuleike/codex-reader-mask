@@ -79,6 +79,13 @@ export function makeWorkspaceId(syncMode: LocalSyncMode, name: string): string {
   return `${syncMode === 'live-handle' ? 'live' : 'snapshot'}:${name}`;
 }
 
+function isCompatibleFolderWorkspace(
+  workspace: LocalWorkspaceRecord | null | undefined,
+  syncMode: LocalSyncMode
+): workspace is LocalWorkspaceRecord {
+  return Boolean(workspace && workspace.kind === 'folder' && workspace.syncMode === syncMode);
+}
+
 export function isDirectoryPickerSupported(): boolean {
   const scope = globalThis as { showDirectoryPicker?: unknown };
   return typeof scope.showDirectoryPicker === 'function';
@@ -197,6 +204,27 @@ export class LocalWorkspaceManager {
     this.directoryPicker = options.directoryPicker;
   }
 
+  private async allocateWorkspaceId(
+    preferredId: string | undefined,
+    syncMode: LocalSyncMode,
+    name: string
+  ): Promise<string> {
+    if (preferredId) {
+      const existing = await this.store.getWorkspace(preferredId);
+      if (!existing) return preferredId;
+    }
+    const canonical = makeWorkspaceId(syncMode, name);
+    const occupied = await this.store.getWorkspace(canonical);
+    if (!occupied || isCompatibleFolderWorkspace(occupied, syncMode)) return canonical;
+    let suffix = 2;
+    while (suffix < 1000) {
+      const candidate = `${canonical}~${suffix}`;
+      if (!(await this.store.getWorkspace(candidate))) return candidate;
+      suffix += 1;
+    }
+    return `${canonical}~${this.now()}`;
+  }
+
   private async resolveWorkspace(
     syncMode: LocalSyncMode,
     name: string,
@@ -204,12 +232,12 @@ export class LocalWorkspaceManager {
   ): Promise<LocalWorkspaceRecord | null> {
     if (workspaceId) {
       const byId = await this.store.getWorkspace(workspaceId);
-      if (byId) return byId;
+      if (isCompatibleFolderWorkspace(byId, syncMode)) return byId;
     }
     const workspaces = await this.store.listWorkspaces();
     return (
       workspaces.find(
-        (item) => item.kind === 'folder' && item.syncMode === syncMode && item.name === name
+        (item) => isCompatibleFolderWorkspace(item, syncMode) && item.name === name
       ) ?? null
     );
   }
@@ -225,13 +253,22 @@ export class LocalWorkspaceManager {
       onProgress?: WorkspaceProgressCallback;
     }
   ): Promise<WorkspaceSyncResult> {
-    const existingWorkspace =
+    const resolvedPrevious =
       params.previous ??
       (await this.resolveWorkspace(params.syncMode, params.name, params.workspaceId));
-    const workspaceId =
-      params.workspaceId || existingWorkspace?.id || makeWorkspaceId(params.syncMode, params.name);
+    const existingWorkspace = isCompatibleFolderWorkspace(resolvedPrevious, params.syncMode)
+      ? resolvedPrevious
+      : null;
+    let workspaceId = existingWorkspace?.id;
+    if (!workspaceId) {
+      workspaceId = await this.allocateWorkspaceId(
+        params.workspaceId,
+        params.syncMode,
+        params.name
+      );
+    }
 
-    const existingFiles = existingWorkspace ? await this.store.listFiles(workspaceId) : [];
+    const existingFiles = existingWorkspace ? await this.store.listFiles(existingWorkspace.id) : [];
     const existingByPath = new Map(existingFiles.map((file) => [file.relativePath, file]));
 
     const files: LocalFileRecord[] = [];
@@ -426,7 +463,7 @@ export class LocalWorkspaceManager {
     options: RefreshLiveWorkspaceOptions = {}
   ): Promise<WorkspaceSyncResult | null> {
     const workspace = await this.store.getWorkspace(workspaceId);
-    if (!workspace || !workspace.dirHandle) return null;
+    if (!isCompatibleFolderWorkspace(workspace, 'live-handle') || !workspace.dirHandle) return null;
     if (!(await ensureDirectoryPermission(workspace.dirHandle))) return null;
 
     try {
