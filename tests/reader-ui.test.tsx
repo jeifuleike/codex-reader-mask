@@ -533,4 +533,223 @@ describe('ReaderApp UI integration', () => {
     expect(document.documentElement.classList.contains('cx-mask-hidden')).toBe(false);
     expect(root.querySelector('#cx-app')).not.toBeNull();
   });
+
+  it('rotates through the five boss scenes on every open and via the Next Scene button', async () => {
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('mock-site', emitRef)} />, root);
+    await flush();
+
+    const overlay = () => root.querySelector<HTMLElement>('#cx-boss-overlay');
+    const seen: string[] = [];
+
+    for (let i = 0; i < 5; i++) {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { altKey: true, code: 'KeyQ', bubbles: true })
+      );
+      await flush();
+      expect(overlay()?.classList.contains('cx-open')).toBe(true);
+
+      const sceneId = overlay()?.dataset.sceneId ?? '';
+      expect(sceneId).not.toBe('');
+      seen.push(sceneId);
+      // Every scene renders a non-empty prompt, code block and constraints list.
+      expect(overlay()?.querySelector('.cx-user-bubble')?.textContent?.length).toBeGreaterThan(0);
+      expect(overlay()?.querySelector('.cx-boss-pre code')?.textContent?.length).toBeGreaterThan(
+        20
+      );
+      expect(overlay()?.querySelectorAll('.cx-boss-answer li').length).toBeGreaterThan(0);
+
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { altKey: true, code: 'KeyQ', bubbles: true })
+      );
+      await flush();
+      expect(overlay()?.classList.contains('cx-open')).toBe(false);
+    }
+
+    expect(new Set(seen).size).toBe(5);
+
+    // The top-bar Next Scene button manually advances the scene without closing the overlay.
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { altKey: true, code: 'KeyQ', bubbles: true })
+    );
+    await flush();
+    const before = overlay()?.dataset.sceneId;
+    overlay()?.querySelector<HTMLButtonElement>('.cx-boss-next')?.click();
+    await flush();
+    expect(overlay()?.dataset.sceneId).not.toBe(before);
+    expect(overlay()?.classList.contains('cx-open')).toBe(true);
+  });
+
+  it('toggles the boss key with a double Escape and ignores IME composition', async () => {
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('mock-site', emitRef)} />, root);
+    await flush();
+
+    const overlay = () => root.querySelector<HTMLElement>('#cx-boss-overlay');
+
+    const esc = (init: KeyboardEventInit = {}) =>
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, ...init })
+      );
+
+    // A single Escape does nothing while the overlay is closed.
+    esc();
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(false);
+
+    // Composition-state Escape presses are ignored entirely.
+    esc({ isComposing: true } as KeyboardEventInit);
+    esc({ isComposing: true } as KeyboardEventInit);
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(false);
+
+    // Two Escapes within the 400ms window open the overlay.
+    esc();
+    esc();
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(true);
+
+    // A single Escape closes it again.
+    esc();
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(false);
+  });
+
+  it('ignores held Escape key repeats so one press cannot toggle the overlay repeatedly', async () => {
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('mock-site', emitRef)} />, root);
+    await flush();
+
+    const overlay = () => root.querySelector<HTMLElement>('#cx-boss-overlay');
+    const esc = (init: KeyboardEventInit = {}) =>
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, ...init })
+      );
+
+    // Repeated keydowns from a single held Escape must not open the overlay.
+    esc();
+    esc({ repeat: true });
+    esc({ repeat: true });
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(false);
+
+    // Two physical presses still open it.
+    esc();
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(true);
+
+    // Held repeats must not close it either; only a new physical press does.
+    esc({ repeat: true });
+    esc({ repeat: true });
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(true);
+
+    esc();
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(false);
+  });
+
+  it('auto-opens the boss overlay on window blur only when autoBossOnBlur is enabled', async () => {
+    const { emit } = installChromeSettings({ autoBossOnBlur: true });
+    const setNativeChapterVisible = vi.fn();
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+
+    const nativeAdapter: SourceAdapter = {
+      id: 'weread',
+      name: 'WeRead',
+      mode: 'reader',
+      match: () => true,
+      start: (emitBlocks) => {
+        emitRef.current = emitBlocks;
+      },
+      next: () => {},
+      prev: () => {},
+      mountNativeChapterSidebar: () => true,
+      setNativeChapterVisible
+    };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={nativeAdapter} />, root);
+    await flush();
+
+    const overlay = () => root.querySelector<HTMLElement>('#cx-boss-overlay');
+    const pressBossKey = () =>
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { altKey: true, code: 'KeyQ', bubbles: true })
+      );
+
+    window.dispatchEvent(new Event('blur'));
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(true);
+    expect(setNativeChapterVisible).toHaveBeenLastCalledWith(false);
+
+    // Disabling the setting unregisters both listeners; blur no longer opens the overlay.
+    emit({ autoBossOnBlur: false });
+    await flush();
+    pressBossKey();
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(false);
+
+    window.dispatchEvent(new Event('blur'));
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(false);
+
+    // Page visibility changes are also honoured once re-enabled.
+    emit({ autoBossOnBlur: true });
+    await flush();
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => 'hidden'
+    });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(true);
+    Reflect.deleteProperty(document, 'visibilityState');
+  });
+
+  it('resets auto-open deduplication for each new focus cycle', async () => {
+    installChromeSettings({ autoBossOnBlur: true });
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('mock-site', emitRef)} />, root);
+    await flush();
+
+    const overlay = () => root.querySelector<HTMLElement>('#cx-boss-overlay');
+    const open = () => overlay()?.classList.contains('cx-open') === true;
+    const pressBossKey = () =>
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { altKey: true, code: 'KeyQ', bubbles: true })
+      );
+
+    window.dispatchEvent(new Event('blur'));
+    await flush();
+    expect(open()).toBe(true);
+
+    pressBossKey();
+    await flush();
+    expect(open()).toBe(false);
+
+    // Same departure: a second blur within the 600ms window is deduplicated.
+    window.dispatchEvent(new Event('blur'));
+    await flush();
+    expect(open()).toBe(false);
+
+    // Returning focus starts a new cycle, so the next departure triggers again.
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('blur'));
+    await flush();
+    expect(open()).toBe(true);
+  });
 });

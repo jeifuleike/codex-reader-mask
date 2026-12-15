@@ -6,6 +6,9 @@
 
 ### 新增
 
+- 老板键（BossOverlay）升级到 2.0：内置 5 套高逼真度技术问答场景模板（高并发重试幂等 TypeScript、PostgreSQL 慢查询索引 SQL、Go goroutine 泄漏与 context 取消、Kubernetes OOMKilled 资源配额 YAML、React 竞态请求防抖 Hook），每次打开自动轮换到下一套，避免反复切出同一屏幕露馅；顶栏新增低调用途的 `Next Scene` 手动切换按钮。
+- 新增双击 `Esc` 快捷触发老板键：400ms 内连续两次 `Escape` 拉起遮罩，输入法组合态（`isComposing`）下的 `Esc` 会被忽略；老板键开启时单次 `Esc` 可直接关闭遮罩。
+- `ReaderSettings` 新增 `autoBossOnBlur`（默认 `false`）：开启后窗口失焦（`blur`）或页面隐藏（`visibilitychange` → `hidden`）时自动拉起老板键并同步隐藏原生目录，事件监听在卸载或关闭开关时完整清理。
 - 补齐 `⌘K` / `Ctrl+K` 全局快捷键，触发新建对话并重新抓取当前页快照。
 - 扩展 `ReaderSettings` 设置模型：新增字号（`13..18px`）、行高（`1.5..2.2`）、正文栏宽（`620..980px`）、主题覆写（`auto` / `dark` / `light`）、侧边栏折叠状态与按站点禁用列表（`disabledAdapters`），并将 `typewriterCharsPerFrame` 的合法范围放宽到 `0..20`。
 
@@ -19,6 +22,7 @@
 - 排版参数改为通过 `--cx-font-size`、`--cx-line-height`、`--cx-chat-width` CSS 变量实时下发，设置变更后无需刷新即可生效；`themeOverride` 可强制覆盖原站明暗主题。
 - `typewriterCharsPerFrame` 设为 `0` 时关闭打字机，正文整段直出且不再启动动画帧循环。
 - 按站点禁用（`disabledAdapters`）只影响对应 `adapter.id`，自动隐藏伪装外壳并恢复原站标题与滚动，其余站点不受影响。
+- Popup 新增「失焦自动遮罩」开关，实时同步 `autoBossOnBlur`；老板键场景改为结构化 `BOSS_SCENES` 配置，代码与文案全部以 Preact 文本节点渲染。
 
 ### 修复
 
@@ -30,6 +34,7 @@
 - 新增 Popup 控制面板单测，覆盖当前站点识别、分站开关、主题 / 宽度 / 字号 / 打字机速度同步与降级路径，并补充顶栏侧边栏折叠与原生目录可见性联动的 Vitest 用例。
 - 新增 `docs/LINEAR_CONTROL_PLANE.md`，说明 Linear + AI 产品经理控制面板与私有云服务器单飞队列的接入方式及参考契约，并在 README 目录树中登记该文档。
 - 新增 `tests/storage.test.ts`，覆盖旧版存储兼容、数值范围归一化、主题覆写、分站开关与 `chrome.storage` 变更订阅。
+- 扩展 `tests/reader-ui.test.tsx`：覆盖老板键 5 套场景轮换与 `Next Scene` 手动切换、双击 `Esc` 开关（含 `isComposing` 忽略）以及 `autoBossOnBlur` 失焦 / 页面隐藏自动拉起与监听清理。
 
 ## [v3.0.0] - 2026-12-11
 

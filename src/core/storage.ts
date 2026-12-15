@@ -19,6 +19,7 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   chatWidthPx: 780,
   themeOverride: 'auto',
   sidebarCollapsed: false,
+  autoBossOnBlur: false,
   disabledAdapters: []
 };
 
@@ -83,6 +84,8 @@ export function normalizeSettings(
       typeof stored.sidebarCollapsed === 'boolean'
         ? stored.sidebarCollapsed
         : fallback.sidebarCollapsed,
+    autoBossOnBlur:
+      typeof stored.autoBossOnBlur === 'boolean' ? stored.autoBossOnBlur : fallback.autoBossOnBlur,
     disabledAdapters: normalizeDisabledAdapters(stored.disabledAdapters, fallback.disabledAdapters)
   };
 }

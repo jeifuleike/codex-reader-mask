@@ -86,6 +86,8 @@ export interface ReaderSettings {
   chatWidthPx: number;
   themeOverride: ThemeOverride;
   sidebarCollapsed: boolean;
+  /** Auto-open the Boss Overlay when the window loses focus or the page is hidden. */
+  autoBossOnBlur: boolean;
   /** Adapter ids whose disguised shell is disabled on their own site only. */
   disabledAdapters: string[];
 }
