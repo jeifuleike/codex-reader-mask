@@ -593,6 +593,46 @@ describe('LocalBookAdapter', () => {
     });
   });
 
+  it('persists a slower distinct single-file import without stealing activation from a newer workspace', async () => {
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const adapter = makeAdapter(store);
+    adapter.start(() => {});
+
+    const gate = { release: null as (() => void) | null };
+    const originalArrayBuffer = File.prototype.arrayBuffer;
+    let blockedFirst = false;
+    vi.spyOn(File.prototype, 'arrayBuffer').mockImplementation(async function (this: File) {
+      if (!blockedFirst) {
+        blockedFirst = true;
+        await new Promise<void>((resolve) => {
+          gate.release = resolve;
+        });
+      }
+      return originalArrayBuffer.call(this);
+    });
+
+    const slowImport = adapter.importSingleFile(createBookFile('a.txt', '第一章\nalpha content'));
+    for (let guard = 0; guard < 20 && !gate.release; guard += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    const fastImport = adapter.importSingleFile(createBookFile('b.txt', '第一章\nbeta content'));
+    const fastRecord = await fastImport;
+    gate.release?.();
+    const slowRecord = await slowImport;
+    await adapter.flush();
+
+    expect(adapter.getState().workspace?.id).toBe('file:b.txt');
+    expect(adapter.getState().file?.contentHash).toBe(fastRecord.contentHash);
+    expect(await store.getWorkspace('file:a.txt')).not.toBeNull();
+    expect(await store.getFile('file:a.txt', 'a.txt')).toMatchObject({
+      contentHash: slowRecord.contentHash
+    });
+    expect(await store.getWorkspace('file:b.txt')).not.toBeNull();
+    expect(await store.getFile('file:b.txt', 'b.txt')).toMatchObject({
+      contentHash: fastRecord.contentHash
+    });
+  });
+
   it('supports single-file drops via importDropped and tree filtering stays path-aware', async () => {
     const store = createLocalLibraryStore({ indexedDB: null });
     const adapter = makeAdapter(store);

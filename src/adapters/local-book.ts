@@ -161,6 +161,7 @@ export class LocalBookAdapter implements SourceAdapter {
   private persistQueue: Promise<void> = Promise.resolve();
   private transitionQueue: Promise<unknown> = Promise.resolve();
   private activationGeneration = 0;
+  private readonly singleFileImportGen = new Map<string, number>();
   private persistError: string | null = null;
 
   constructor(options: LocalBookAdapterOptions = {}) {
@@ -399,13 +400,15 @@ export class LocalBookAdapter implements SourceAdapter {
   }
 
   async importSingleFile(file: File): Promise<LocalFileRecord> {
+    const workspaceId = `file:${file.name}`;
     const generation = this.beginActivation();
+    const importGen = (this.singleFileImportGen.get(workspaceId) ?? 0) + 1;
+    this.singleFileImportGen.set(workspaceId, importGen);
     return this.trackTask(
       (async () => {
         const buffer = await file.arrayBuffer();
         const doc = await parseLocalBookFile(file.name, buffer);
         const now = this.now();
-        const workspaceId = `file:${file.name}`;
         const relativePath = file.name;
         const workspace: LocalWorkspaceRecord = {
           id: workspaceId,
@@ -438,9 +441,8 @@ export class LocalBookAdapter implements SourceAdapter {
           updatedAt: now
         };
         const saved = await this.enqueueTransition(async () => {
-          if (!this.isActivationCurrent(generation)) return null;
+          if (this.singleFileImportGen.get(workspaceId) !== importGen) return null;
           const savedWorkspace = await this.store.saveWorkspace(workspace);
-          if (!this.isActivationCurrent(generation)) return null;
           await this.store.saveFile(record);
           if (!this.isActivationCurrent(generation)) return null;
           return this.activateWorkspaceInternal(savedWorkspace.id, relativePath, generation);
