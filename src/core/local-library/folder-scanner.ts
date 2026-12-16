@@ -8,7 +8,14 @@ export const IGNORED_DIRECTORY_NAMES: ReadonlySet<string> = new Set([
   '__MACOSX'
 ]);
 
-export const SUPPORTED_LOCAL_EXTENSIONS = ['.md', '.markdown', '.txt'] as const;
+export const SUPPORTED_LOCAL_EXTENSIONS = [
+  '.md',
+  '.markdown',
+  '.txt',
+  '.epub',
+  '.mobi',
+  '.azw3'
+] as const;
 export const LOCAL_MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 export type FolderSkipReason =
