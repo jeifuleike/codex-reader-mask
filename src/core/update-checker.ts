@@ -4,6 +4,7 @@ const CHANGELOG_URL =
 const STORAGE_KEY = 'cx-update-check-state';
 
 export const REPO_URL = 'https://github.com/jeifuleike/codex-reader-mask';
+export const RELEASES_URL = `${REPO_URL}/releases/latest`;
 export const UPDATE_COMMAND = 'git pull && pnpm install && pnpm run build';
 export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const UPDATE_CHECK_TIMEOUT_MS = 10_000;
@@ -25,6 +26,7 @@ export interface UpdateCheckResult {
   commitTitle: string | null;
   commitTime: string | null;
   changelog: string[];
+  releaseUrl: string;
   checkedAt: number | null;
   lastCheckedAt: number | null;
   throttled: boolean;
@@ -348,6 +350,7 @@ function cachedResult(state: StoredState, localVersion: string): UpdateCheckResu
     commitTitle: state.latestCommitTitle,
     commitTime: state.commitTime,
     changelog: state.changelog,
+    releaseUrl: RELEASES_URL,
     checkedAt: null,
     lastCheckedAt: state.lastCheckedAt,
     throttled: true,
@@ -382,6 +385,7 @@ export async function checkForUpdates(
       commitTitle: stored?.latestCommitTitle ?? null,
       commitTime: stored?.commitTime ?? null,
       changelog: stored?.changelog ?? [],
+      releaseUrl: RELEASES_URL,
       checkedAt: now,
       lastCheckedAt: stored?.lastCheckedAt ?? null,
       throttled: false,
@@ -421,6 +425,7 @@ export async function checkForUpdates(
       commitTitle: commit.title,
       commitTime: commit.time,
       changelog,
+      releaseUrl: RELEASES_URL,
       checkedAt: now,
       lastCheckedAt: now,
       throttled: false,
@@ -436,6 +441,7 @@ export async function checkForUpdates(
       commitTitle: stored?.latestCommitTitle ?? null,
       commitTime: stored?.commitTime ?? null,
       changelog: stored?.changelog ?? [],
+      releaseUrl: RELEASES_URL,
       checkedAt: now,
       lastCheckedAt: stored?.lastCheckedAt ?? null,
       throttled: false,

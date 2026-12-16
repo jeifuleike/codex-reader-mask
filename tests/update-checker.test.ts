@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  RELEASES_URL,
   UPDATE_CHECK_INTERVAL_MS,
   type UpdateStorage,
   checkForUpdates,
@@ -118,6 +119,10 @@ describe('update-checker', () => {
     expect(result.latestSha).toBe(COMMIT_SHA);
     expect(result.commitTitle).toBe('feat: add update checker');
     expect(result.changelog).toHaveLength(3);
+    expect(result.releaseUrl).toBe(RELEASES_URL);
+    expect(result.releaseUrl).toBe(
+      'https://github.com/jeifuleike/codex-reader-mask/releases/latest'
+    );
     expect(result.error).toBeNull();
 
     const state = storage.data.get(STORAGE_KEY) as Record<string, unknown>;
@@ -150,6 +155,7 @@ describe('update-checker', () => {
     expect(result.throttled).toBe(true);
     expect(result.status).toBe('update-available');
     expect(result.lastCheckedAt).toBe(NOW - 60_000);
+    expect(result.releaseUrl).toBe(RELEASES_URL);
     expect(result.changelog).toEqual(['新增每日检查 GitHub main 分支更新']);
   });
 
@@ -224,6 +230,7 @@ describe('update-checker', () => {
     expect(result.status).toBe('error');
     expect(result.error).toContain('限流');
     expect(result.latestSha).toBe('cached-sha');
+    expect(result.releaseUrl).toBe(RELEASES_URL);
     expect(result.changelog).toEqual(['缓存日志']);
   });
 
