@@ -334,7 +334,7 @@ function WorkspaceDrawer({
               <div class="lr-drawer-empty">
                 {workspace
                   ? '没有匹配的文件'
-                  : '拖入或选择 .md / .txt / .epub 文件与文件夹开始阅读'}
+                  : '拖入或选择 .md / .txt / .epub / .mobi / .azw3 文件与文件夹开始阅读'}
               </div>
             )}
           </div>
@@ -595,7 +595,7 @@ function LocalReaderApp() {
         showNotice(`已打开：${result.name}`);
       }
     } catch {
-      showNotice('拖入的内容无法解析（仅支持 .md / .txt / .epub 与文件夹）');
+      showNotice('拖入的内容无法解析（仅支持 .md / .txt / .epub / .mobi / .azw3 与文件夹）');
     } finally {
       setBusy(null);
     }
@@ -648,7 +648,7 @@ function LocalReaderApp() {
         id="lr-file-input"
         class="lr-hidden-input"
         type="file"
-        accept=".md,.markdown,.txt,.epub"
+        accept=".md,.markdown,.txt,.epub,.mobi,.azw3"
         multiple
         onChange={handleFileChange}
       />

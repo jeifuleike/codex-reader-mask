@@ -1,3 +1,4 @@
+import { parseEpub } from './epub-parser';
 import {
   type FolderScanOptions,
   type FolderSkipRecord,
@@ -9,6 +10,7 @@ import {
   scanFileList
 } from './folder-scanner';
 import { computeContentHash, parseMarkdown } from './md-parser';
+import { parseMobi } from './mobi-parser';
 import { type LocalLibraryStore, localLibraryStore, makeFileId } from './store';
 import { decodeTxtBytes, parseTxt } from './txt-parser';
 import type {
@@ -150,6 +152,13 @@ export async function ensureDirectoryPermission(
   return false;
 }
 
+function hashParsedDocument(doc: LocalParsedDocument): string {
+  const sample = doc.chapters
+    .map((chapter) => `${chapter.title}\n${chapter.blocks.length}:${chapter.charCount}`)
+    .join('\n');
+  return computeContentHash(`${doc.title ?? ''}\n${doc.charCount}\n${sample}`);
+}
+
 async function parseLocalFile(file: File, name: string): Promise<ParsedLocalFile> {
   const lower = name.toLowerCase();
   if (lower.endsWith('.md') || lower.endsWith('.markdown')) {
@@ -157,6 +166,14 @@ async function parseLocalFile(file: File, name: string): Promise<ParsedLocalFile
     return { doc: parseMarkdown(text), contentHash: computeContentHash(text) };
   }
   const buffer = await file.arrayBuffer();
+  if (lower.endsWith('.epub')) {
+    const doc = await parseEpub(buffer);
+    return { doc, contentHash: hashParsedDocument(doc) };
+  }
+  if (lower.endsWith('.mobi') || lower.endsWith('.azw3')) {
+    const doc = parseMobi(buffer);
+    return { doc, contentHash: hashParsedDocument(doc) };
+  }
   const decoded = decodeTxtBytes(new Uint8Array(buffer));
   return { doc: parseTxt(decoded.text), contentHash: computeContentHash(decoded.text) };
 }

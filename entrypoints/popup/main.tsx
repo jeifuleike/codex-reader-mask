@@ -381,7 +381,7 @@ export function PopupApp({
           class="popup-action popup-local-reader"
           onClick={() => openLocalReaderImpl()}
         >
-          打开本地工作区（MD / TXT / EPUB / 文件夹）
+          打开本地工作区（MD / TXT / EPUB / MOBI / AZW3 / 文件夹）
         </button>
       </div>
 
