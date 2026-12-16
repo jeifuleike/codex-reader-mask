@@ -5,6 +5,7 @@ import readme from '../README.md?raw';
 const GROUPS = ['### 新增', '### 优化', '### 修复', '### 工程与自动化'];
 const RELEASES = [
   '[未发布]',
+  '[v3.2.0] - 2026-12-16',
   '[v3.0.0] - 2026-12-11',
   '[v2.2.0] - 2026-12-10',
   '[v2.1.0] - 2026-12-10'
@@ -41,6 +42,22 @@ describe('CHANGELOG.md', () => {
     expect(headings.length).toBeGreaterThanOrEqual(RELEASES.length);
     for (const heading of headings) {
       expect(heading).toMatch(/^## (\[未发布\]|\[v\d+\.\d+\.\d+\] - \d{4}-\d{2}-\d{2})$/);
+    }
+  });
+
+  it('documents the v3.2.0 local reader, boss key 2.0, and release automation work', () => {
+    const body = section('[v3.2.0] - 2026-12-16');
+    for (const token of [
+      'local-reader.html',
+      'EPUB',
+      'MOBI',
+      'AZW3',
+      'IndexedDB',
+      '老板键',
+      '键盘流',
+      'Release'
+    ]) {
+      expect(body).toContain(token);
     }
   });
 
