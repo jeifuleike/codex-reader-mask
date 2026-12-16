@@ -80,6 +80,14 @@ export function measureBlockChars(block: ContentBlock): number {
       return block.text.length;
     case 'list':
       return block.items.reduce((sum, item) => sum + item.length, 0);
+    case 'table':
+      return (
+        block.headers.reduce((sum, cell) => sum + cell.length, 0) +
+        block.rows.reduce(
+          (rowSum, row) => rowSum + row.reduce((cellSum, cell) => cellSum + cell.length, 0),
+          0
+        )
+      );
     default:
       return block.text.length;
   }
@@ -146,6 +154,7 @@ function splitBlockForPagination(block: ContentBlock, maxChars: number): Content
       return pieces;
     }
     case 'card':
+    case 'table':
       return [block];
     default: {
       const pieces: ContentBlock[] = [];

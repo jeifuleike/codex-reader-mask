@@ -16,6 +16,22 @@
   display: flex;
 }
 
+#cx-boss-overlay.cx-open.cx-peeking {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cx-boss-peek-hint {
+  font-family: var(--cx-font-mono);
+  font-size: 11px;
+  color: var(--cx-text-muted);
+  opacity: 0.72;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px dashed var(--cx-border);
+  user-select: none;
+}
+
 .cx-boss-topbar {
   height: 52px;
   padding: 0 24px;

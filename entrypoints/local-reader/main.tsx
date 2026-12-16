@@ -1,14 +1,21 @@
 import { render } from 'preact';
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { LocalBookAdapter } from '../../src/adapters/local-book';
 import {
   type LocalFileRecord,
   type LocalWorkspaceRecord,
   type LocalWorkspaceTreeEntry,
+  computeContentHash,
   isDirectoryPickerSupported
 } from '../../src/core/local-library';
-import { loadLocalMaskPref } from '../../src/core/storage';
+import {
+  DEFAULT_SETTINGS,
+  loadLocalMaskPref,
+  loadSettings,
+  observeSettings
+} from '../../src/core/storage';
 import { ReaderApp } from '../../src/ui/ReaderApp';
+import type { CommandPaletteItem } from '../../src/ui/components/CommandPalette';
 import '../../src/styles/tokens.css';
 import '../../src/styles/layout.css';
 import '../../src/styles/feed.css';
@@ -16,12 +23,16 @@ import '../../src/styles/composer.css';
 import '../../src/styles/boss-overlay.css';
 import './local-reader.css';
 
-const adapter = new LocalBookAdapter();
-const SPOOF_PREFIX = 'project-';
+const adapter = new LocalBookAdapter({
+  autoContinueFiles: false,
+  pageMaxChars: DEFAULT_SETTINGS.pageMaxChars,
+  persistDelayMs: 600
+});
 
 interface TreeProps {
   entries: readonly LocalWorkspaceTreeEntry[];
   activePath?: string;
+  highlightedPath?: string | null;
   depth: number;
   masked: boolean;
   collapsed: Set<string>;
@@ -29,17 +40,19 @@ interface TreeProps {
   onSelectFile: (relativePath: string) => void;
 }
 
+function maskedSlug(seed: string, prefix: string): string {
+  return `${prefix}-${computeContentHash(seed).slice(0, 6)}`;
+}
+
 function fileDisplayLabel(entry: LocalWorkspaceTreeEntry, masked: boolean): string {
   if (!masked) return entry.name;
-  const segments = entry.relativePath.split('/').filter(Boolean);
-  const dir = segments.slice(0, -1).map((part) => `${SPOOF_PREFIX}${part.replace(/\W+/g, '_')}`);
-  const file = `${SPOOF_PREFIX}${entry.name.replace(/\.[^.]+$/, '').replace(/\W+/g, '_')}.ts`;
-  return [...dir, file].join('/');
+  return `${maskedSlug(entry.relativePath, 'mod')}.ts`;
 }
 
 function TreeView({
   entries,
   activePath,
+  highlightedPath,
   depth,
   masked,
   collapsed,
@@ -51,9 +64,10 @@ function TreeView({
       {entries.map((entry) => {
         const isFolder = entry.kind === 'folder';
         const isCollapsed = collapsed.has(entry.relativePath);
+        const isHighlighted = !isFolder && entry.relativePath === highlightedPath;
         const label = isFolder
           ? masked
-            ? `${SPOOF_PREFIX}${entry.name.replace(/\W+/g, '_')}`
+            ? maskedSlug(entry.relativePath, 'pkg')
             : entry.name
           : fileDisplayLabel(entry, masked);
         return (
@@ -63,9 +77,14 @@ function TreeView({
               class={
                 isFolder
                   ? 'lr-tree-row lr-tree-folder'
-                  : entry.relativePath === activePath
-                    ? 'lr-tree-row lr-tree-file is-active'
-                    : 'lr-tree-row lr-tree-file'
+                  : [
+                      'lr-tree-row',
+                      'lr-tree-file',
+                      entry.relativePath === activePath ? 'is-active' : '',
+                      isHighlighted ? 'is-just-imported' : ''
+                    ]
+                      .filter(Boolean)
+                      .join(' ')
               }
               style={{ paddingLeft: `${10 + depth * 14}px` }}
               title={label}
@@ -84,6 +103,7 @@ function TreeView({
               <TreeView
                 entries={entry.children}
                 activePath={activePath}
+                highlightedPath={highlightedPath}
                 depth={depth + 1}
                 masked={masked}
                 collapsed={collapsed}
@@ -132,6 +152,7 @@ interface WorkspaceDrawerProps {
   onClose: () => void;
   workspace: LocalWorkspaceRecord | null;
   file: LocalFileRecord | null;
+  highlightedPath: string | null;
   workspaces: readonly LocalWorkspaceRecord[];
   activeChapterIndex: number;
   masked: boolean;
@@ -153,6 +174,7 @@ function WorkspaceDrawer({
   onClose,
   workspace,
   file,
+  highlightedPath,
   workspaces,
   activeChapterIndex,
   masked,
@@ -171,6 +193,20 @@ function WorkspaceDrawer({
   const [view, setView] = useState<'files' | 'outline'>('files');
   const [filter, setFilter] = useState('');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+
+  // Close drawer on Escape before ReaderApp's double-Esc boss key handler sees it.
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.key === 'Escape' || e.code === 'Escape') && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [onClose, open]);
 
   const entries = filterTree(workspace?.tree ?? [], filter);
   const outline = buildOutline(file);
@@ -199,7 +235,7 @@ function WorkspaceDrawer({
             <div class="lr-drawer-title">Workspace</div>
             <div class="lr-drawer-sub">
               {workspace
-                ? `${masked ? `${SPOOF_PREFIX}workspace/${workspace.name.replace(/\W+/g, '_')}` : workspace.name} · ${
+                ? `${masked ? maskedSlug(workspace.id, 'workspace') : workspace.name} · ${
                     isLive
                       ? '本地目录实时关联'
                       : workspace.kind === 'folder'
@@ -224,7 +260,7 @@ function WorkspaceDrawer({
             {busy === 'file' ? '解析中…' : '打开文件'}
           </button>
           <button type="button" class="lr-btn" disabled={busy !== null} onClick={onPickFolder}>
-            {busy === 'folder' ? '导入中…' : '上传文件夹'}
+            {busy === 'folder' ? '导入中…' : '导入文件夹'}
           </button>
           {liveSupported && (
             <button type="button" class="lr-btn" disabled={busy !== null} onClick={onLinkDirectory}>
@@ -242,7 +278,7 @@ function WorkspaceDrawer({
           <div class="lr-drawer-workspace-meta">
             <div class="lr-workspace-pill">
               {workspace.kind === 'folder' ? '文件夹工作区' : '单文件'} ·{' '}
-              {isLive ? '模式 B 实时关联' : '模式 A 快照上传'}
+              {isLive ? '关联目录（自动同步）' : '快照导入（离线可用）'}
             </div>
             {isLive && (
               <div class="lr-drawer-inline-actions">
@@ -324,6 +360,7 @@ function WorkspaceDrawer({
               <TreeView
                 entries={entries}
                 activePath={file?.relativePath}
+                highlightedPath={highlightedPath}
                 depth={0}
                 masked={masked}
                 collapsed={collapsed}
@@ -374,10 +411,13 @@ function LocalReaderApp() {
   const [chapterIndex, setChapterIndex] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [highlightedPath, setHighlightedPath] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [masked, setMasked] = useState<boolean>(() => loadLocalMaskPref());
   const [liveSupported, setLiveSupported] = useState(false);
+  const [orderedPaths, setOrderedPaths] = useState<string[]>([]);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastPersistErrorRef = useRef<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -394,6 +434,7 @@ function LocalReaderApp() {
       setWorkspace(state.workspace);
       setFile(state.file);
       setChapterIndex(state.chapterIndex);
+      setOrderedPaths(state.orderedPaths);
       if (state.persistError && state.persistError !== lastPersistErrorRef.current) {
         showNotice(`保存阅读进度失败：${state.persistError}`);
       }
@@ -402,42 +443,32 @@ function LocalReaderApp() {
     const unsubscribe = adapter.subscribe(sync);
     sync();
 
-    const observer = new MutationObserver(() => {
-      setMasked(loadLocalMaskPref());
-    });
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class', 'style']
-    });
+    setLiveSupported(isDirectoryPickerSupported());
 
-    const refreshWorkspaces = async () => {
-      try {
-        const list = await adapter.listWorkspaces();
-        setWorkspaces(list);
-      } catch {
-        setWorkspaces([]);
-      }
-      setMasked(loadLocalMaskPref());
-      setLiveSupported(isDirectoryPickerSupported());
-    };
-    void refreshWorkspaces();
-    const poll = setInterval(() => {
-      void refreshWorkspaces();
-    }, 1500);
-
-    const onDocumentClick = (event: MouseEvent) => {
-      const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest('.cx-composer-plus')) setDrawerOpen(true);
-    };
-    document.addEventListener('click', onDocumentClick, true);
+    void loadSettings().then((loaded) => {
+      setMasked(loaded.maskChapters);
+      adapter.setPageMaxChars(loaded.pageMaxChars);
+    });
+    const stopObserveSettings = observeSettings((next) => {
+      setMasked(next.maskChapters);
+      adapter.setPageMaxChars(next.pageMaxChars);
+    });
 
     return () => {
       unsubscribe();
-      observer.disconnect();
-      clearInterval(poll);
-      document.removeEventListener('click', onDocumentClick, true);
+      stopObserveSettings();
     };
   }, []);
+
+  const flashImportedFile = (relativePath: string | undefined) => {
+    if (!relativePath) return;
+    setHighlightedPath(relativePath);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      highlightTimerRef.current = null;
+      setHighlightedPath((prev) => (prev === relativePath ? null : prev));
+    }, 2200);
+  };
 
   const showNotice = (message: string) => {
     setNotice(message);
@@ -451,6 +482,7 @@ function LocalReaderApp() {
   useEffect(() => {
     return () => {
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
     };
   }, []);
 
@@ -473,13 +505,13 @@ function LocalReaderApp() {
 
     setBusy('file');
     try {
-      if (picked.length === 1) {
-        await adapter.importSingleFile(picked[0]);
-      } else {
-        await adapter.importFolderFiles(picked);
+      let lastImported: LocalFileRecord | null = null;
+      for (const item of picked) {
+        lastImported = await adapter.importSingleFile(item);
       }
       await refreshWorkspaces();
-      showNotice(`已打开：${picked.length === 1 ? picked[0].name : `${picked.length} 个文件`}`);
+      flashImportedFile(lastImported?.relativePath);
+      showNotice(`已打开：${picked[picked.length - 1].name}`);
     } catch (error) {
       showNotice(error instanceof Error ? error.message : '无法解析选择的文件');
     } finally {
@@ -497,11 +529,12 @@ function LocalReaderApp() {
     try {
       const result = await adapter.importFolderFiles(picked);
       await refreshWorkspaces();
+      flashImportedFile(adapter.getCurrentFile()?.relativePath);
       showNotice(
         `已导入文件夹「${result.workspace.name}」：新增 ${result.added.length}，更新 ${result.updated.length}`
       );
     } catch {
-      showNotice('导入文件夹失败，请检查目录内是否存在 .md / .txt 文件');
+      showNotice('导入文件夹失败，请检查目录内是否存在 .md / .txt / .epub / .mobi / .azw3 文件');
     } finally {
       setBusy(null);
     }
@@ -589,13 +622,19 @@ function LocalReaderApp() {
       const result = await adapter.importDropped(dataTransfer);
       if ('workspace' in result) {
         await refreshWorkspaces();
+        flashImportedFile(adapter.getCurrentFile()?.relativePath);
         showNotice(`已导入文件夹「${result.workspace.name}」：${result.added.length} 个新文件`);
       } else {
         await refreshWorkspaces();
+        flashImportedFile(result.relativePath);
         showNotice(`已打开：${result.name}`);
       }
-    } catch {
-      showNotice('拖入的内容无法解析（仅支持 .md / .txt / .epub / .mobi / .azw3 与文件夹）');
+    } catch (error) {
+      showNotice(
+        error instanceof Error && error.message
+          ? error.message
+          : '拖入的内容无法解析（仅支持 .md / .txt / .epub / .mobi / .azw3 与文件夹）'
+      );
     } finally {
       setBusy(null);
     }
@@ -617,6 +656,43 @@ function LocalReaderApp() {
     void loadWorkspaces();
   }, []);
 
+  const filePaletteItems = useMemo<CommandPaletteItem[]>(() => {
+    return orderedPaths.map((relativePath) => ({
+      id: `file:${relativePath}`,
+      group: '文件',
+      label: masked ? `${maskedSlug(relativePath, 'mod')}.ts` : relativePath,
+      meta: relativePath === file?.relativePath ? '当前' : undefined,
+      keywords: relativePath,
+      run: () => {
+        void adapter.switchFile(relativePath);
+      }
+    }));
+  }, [file?.relativePath, masked, orderedPaths]);
+
+  const emptyWelcome = !file ? (
+    <div class="lr-empty-welcome">
+      <div class="lr-empty-icon">&gt;_</div>
+      <h2 class="lr-empty-title">Codex Local Workspace</h2>
+      <p class="lr-empty-desc">
+        拖入本地文件或文件夹，或点击下方入口导入（全程本地解析，不上传任何数据）。
+      </p>
+      <div class="lr-empty-actions">
+        <button type="button" class="lr-btn lr-btn-primary" onClick={handlePickFile}>
+          打开文件
+        </button>
+        <button type="button" class="lr-btn" onClick={handlePickFolder}>
+          导入文件夹
+        </button>
+        {liveSupported && (
+          <button type="button" class="lr-btn" onClick={handleLinkDirectory}>
+            关联本地目录
+          </button>
+        )}
+      </div>
+      <div class="lr-empty-formats">支持 .md · .txt · .epub · .mobi · .azw3</div>
+    </div>
+  ) : undefined;
+
   return (
     <div
       class={dragging ? 'lr-page is-dragging' : 'lr-page'}
@@ -629,8 +705,20 @@ function LocalReaderApp() {
       }}
       onDrop={handleDrop}
     >
-      <ReaderApp adapter={adapter} />
+      <ReaderApp
+        adapter={adapter}
+        onAttachClick={() => setDrawerOpen(true)}
+        emptyState={emptyWelcome}
+        extraPaletteItems={filePaletteItems}
+      />
       <div class="lr-toolbar">
+        <span class="lr-toolbar-status">
+          {file
+            ? masked
+              ? `${maskedSlug(file.relativePath, 'mod')}.ts`
+              : `${workspace?.name ?? ''} / ${file.relativePath}`
+            : 'Ready · Drop files to load'}
+        </span>
         <button
           type="button"
           class="lr-toolbar-btn"
@@ -639,10 +727,8 @@ function LocalReaderApp() {
         >
           工作区
         </button>
-        <span class="lr-toolbar-status">
-          {file ? `${workspace?.name ?? ''} / ${file.relativePath}` : '拖入文件或文件夹开始阅读'}
-        </span>
       </div>
+      {notice && !drawerOpen && <output class="lr-page-notice">{notice}</output>}
       <input
         ref={fileInputRef}
         id="lr-file-input"
@@ -665,6 +751,7 @@ function LocalReaderApp() {
         onClose={() => setDrawerOpen(false)}
         workspace={workspace}
         file={file}
+        highlightedPath={highlightedPath}
         workspaces={workspaces}
         activeChapterIndex={chapterIndex}
         masked={masked}

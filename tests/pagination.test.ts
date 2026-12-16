@@ -5,7 +5,8 @@ import {
   computeBlocksSignature,
   computeNextPageNum,
   normalizeTitle,
-  trimPages
+  trimPages,
+  upsertPageBySlot
 } from '../src/core/pagination';
 import type { PageRecord } from '../src/types/adapter';
 
@@ -49,5 +50,19 @@ describe('pagination helpers', () => {
     const trimmed = trimPages(many, 4);
     expect(trimmed.map((p) => p.pageNum)).toEqual([7, 8, 9, 10]);
     expect(normalizeTitle('  第一 章 \n 标题 ')).toBe('第一章标题');
+  });
+
+  it('upserts pages by unique slot in ascending order and trims the farthest end', () => {
+    let pages = upsertPageBySlot([], makePage(1), 3);
+    pages = upsertPageBySlot(pages, makePage(2), 3);
+    pages = upsertPageBySlot(pages, makePage(3), 3);
+    // Updating an existing slot replaces in-place without duplicating
+    const updated2: PageRecord = { ...makePage(2), sig: 'sig-2-v2' };
+    pages = upsertPageBySlot(pages, updated2, 3);
+    expect(pages.map((p) => p.pageNum)).toEqual([1, 2, 3]);
+    expect(pages[1].sig).toBe('sig-2-v2');
+    // Inserting at slot 0 trims from the far right (slot 3) instead of evicting slot 0
+    pages = upsertPageBySlot(pages, makePage(0), 3);
+    expect(pages.map((p) => p.pageNum)).toEqual([0, 1, 2]);
   });
 });

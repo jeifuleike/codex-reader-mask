@@ -81,14 +81,35 @@ export default defineContentScript({
         : origFillText.call(this, text, x, y, maxWidth);
     };
 
+    function isCanvasVisible(c: HTMLCanvasElement): boolean {
+      const rect = c.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      if (
+        rect.bottom <= 0 ||
+        rect.top >= window.innerHeight ||
+        rect.right <= 0 ||
+        rect.left >= window.innerWidth
+      ) {
+        return false;
+      }
+      const style = window.getComputedStyle(c);
+      if (
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        Number(style.opacity) === 0
+      ) {
+        return false;
+      }
+      return true;
+    }
+
     function collectAllBlocks(selector?: string) {
       const query = selector || '.wr_canvasContainer canvas, .readerChapterContent canvas';
       const canvases = Array.from(document.querySelectorAll<HTMLCanvasElement>(query)).filter(
         (c) => {
           const list = canvasItems.get(c);
           if (!list || list.length === 0) return false;
-          const rect = c.getBoundingClientRect();
-          return rect.width > 0 && rect.height > 0;
+          return isCanvasVisible(c);
         }
       );
 
@@ -115,9 +136,9 @@ export default defineContentScript({
     function scheduleEmit() {
       if (emitTimer) clearTimeout(emitTimer);
       emitTimer = setTimeout(() => {
+        emitTimer = null;
         emitSnapshot();
-        setTimeout(() => emitSnapshot(), 320);
-      }, 220);
+      }, 280);
     }
 
     window.addEventListener('__cx_request_canvas_snapshot__', (e: Event) => {
@@ -126,6 +147,10 @@ export default defineContentScript({
     });
 
     window.addEventListener('__cx_clear_canvas_cache__', () => {
+      if (emitTimer) {
+        clearTimeout(emitTimer);
+        emitTimer = null;
+      }
       for (const c of document.querySelectorAll('canvas')) {
         canvasItems.set(c, []);
       }
@@ -135,6 +160,8 @@ export default defineContentScript({
       if (!document.body) return;
       const observer = new MutationObserver((mutations) => {
         for (const m of mutations) {
+          const targetEl = m.target.nodeType === 1 ? (m.target as Element) : m.target.parentElement;
+          if (targetEl?.closest('#cx-app, #cx-boss-overlay, #codex-mask-root')) continue;
           if (m.type === 'childList') {
             const added = Array.from(m.addedNodes);
             if (

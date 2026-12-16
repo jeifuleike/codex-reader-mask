@@ -1,4 +1,4 @@
-import type { ContentBlock, ListBlock, TextBlock } from '../../types/adapter';
+import type { ContentBlock, ListBlock, TableBlock, TextBlock } from '../../types/adapter';
 import { TXT_PAGE_MAX_CHARS, measureBlockChars, paginateBlocks } from './txt-parser';
 import type { LocalParsedChapter, LocalParsedDocument } from './types';
 
@@ -103,7 +103,8 @@ function findHeadingLevels(lines: readonly string[]): number[] {
   const levels = new Set<number>();
   let fence: { char: '`' | '~'; length: number } | null = null;
 
-  for (const line of lines) {
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+    const line = lines[lineIdx];
     if (fence) {
       if (isFenceClose(line, fence)) fence = null;
       continue;
@@ -142,7 +143,8 @@ function splitChapters(lines: readonly string[], splitLevel: number | null): Raw
     current = null;
   };
 
-  for (const line of lines) {
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+    const line = lines[lineIdx];
     if (fence) {
       if (current) current.lines.push(line);
       else preamble.push(line);
@@ -182,6 +184,57 @@ function splitChapters(lines: readonly string[], splitLevel: number | null): Raw
 function makeHeadingBlock(heading: HeadingLine): TextBlock {
   const level = Math.min(3, Math.max(1, heading.level)) as 1 | 2 | 3;
   return { type: 'h', text: heading.text, level };
+}
+
+function splitTableRow(line: string): string[] {
+  let trimmed = line.trim();
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) trimmed = trimmed.slice(0, -1);
+
+  const cells: string[] = [];
+  let current = '';
+  let inCode = false;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === '\\' && trimmed[i + 1] === '|') {
+      current += '|';
+      i += 1;
+      continue;
+    }
+    if (ch === '`') {
+      inCode = !inCode;
+      current += ch;
+      continue;
+    }
+    if (ch === '|' && !inCode) {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseTableDelimiter(line: string): Array<'left' | 'center' | 'right' | null> | null {
+  if (!line.includes('|') || !line.includes('-')) return null;
+  const cells = splitTableRow(line);
+  if (cells.length === 0) return null;
+  const aligns: Array<'left' | 'center' | 'right' | null> = [];
+  for (const cell of cells) {
+    if (!/^:?-{3,}:?$/.test(cell)) return null;
+    const left = cell.startsWith(':');
+    const right = cell.endsWith(':');
+    aligns.push(left && right ? 'center' : right ? 'right' : left ? 'left' : null);
+  }
+  return aligns;
+}
+
+function normalizeTableCells(cells: string[], colCount: number): string[] {
+  if (cells.length === colCount) return cells;
+  if (cells.length > colCount) return cells.slice(0, colCount);
+  return [...cells, ...Array.from({ length: colCount - cells.length }, () => '')];
 }
 
 function parseBlocks(lines: readonly string[]): ContentBlock[] {
@@ -224,7 +277,8 @@ function parseBlocks(lines: readonly string[]): ContentBlock[] {
     flushQuote();
   };
 
-  for (const line of lines) {
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+    const line = lines[lineIdx];
     if (fence) {
       if (isFenceClose(line, fence)) {
         blocks.push({
@@ -297,6 +351,37 @@ function parseBlocks(lines: readonly string[]): ContentBlock[] {
       flushAll();
       blocks.push(makeHeadingBlock(heading));
       continue;
+    }
+
+    if (line.includes('|') && lineIdx + 1 < lines.length) {
+      const align = parseTableDelimiter(lines[lineIdx + 1]);
+      if (align) {
+        const headers = splitTableRow(line);
+        if (headers.length === align.length && headers.some((cell) => cell.length > 0)) {
+          flushAll();
+          const rows: string[][] = [];
+          lineIdx += 2;
+          while (lineIdx < lines.length) {
+            const rowLine = lines[lineIdx];
+            if (
+              !rowLine.trim() ||
+              !rowLine.includes('|') ||
+              parseFenceOpen(rowLine) ||
+              parseHeadingLine(rowLine) ||
+              BLOCKQUOTE_PATTERN.test(rowLine) ||
+              THEMATIC_BREAK_PATTERN.test(rowLine)
+            ) {
+              lineIdx -= 1;
+              break;
+            }
+            rows.push(normalizeTableCells(splitTableRow(rowLine), headers.length));
+            lineIdx += 1;
+          }
+          const tableBlock: TableBlock = { type: 'table', headers, rows, align };
+          blocks.push(tableBlock);
+          continue;
+        }
+      }
     }
 
     if (quote) flushQuote();

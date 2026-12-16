@@ -43,7 +43,14 @@ export interface CardBlock {
   onClick?: () => void;
 }
 
-export type ContentBlock = TextBlock | CardBlock | CodeBlock | QuoteBlock | ListBlock;
+export interface TableBlock {
+  type: 'table';
+  headers: string[];
+  rows: string[][];
+  align?: Array<'left' | 'center' | 'right' | null>;
+}
+
+export type ContentBlock = TextBlock | CardBlock | CodeBlock | QuoteBlock | ListBlock | TableBlock;
 
 export interface ChapterItem {
   index: number;
@@ -63,6 +70,11 @@ export interface AdapterStartHelpers {
   clearFeed?: () => void;
 }
 
+export interface NextSourceHint {
+  label: string;
+  open: () => void;
+}
+
 export interface SourceAdapter {
   id: string;
   name: string;
@@ -72,6 +84,9 @@ export interface SourceAdapter {
   start(emitBlocks: (blocks: ContentBlock[]) => void, helpers?: AdapterStartHelpers): void;
   next(): void;
   prev(): void;
+  isAtStart?(): boolean;
+  isAtEnd?(): boolean;
+  nextSource?(): NextSourceHint | null;
   onQuery?(keyword: string): void;
   getBookId?(): string;
   getCurrentChapter?(): string;
@@ -101,6 +116,8 @@ export interface ReaderSettings {
   enabled: boolean;
   /** Characters rendered per animation frame; `0` disables the typewriter and renders instantly. */
   typewriterCharsPerFrame: number;
+  /** Maximum characters emitted per page when the active adapter supports dynamic pagination. */
+  pageMaxChars: number;
   fontSizePx: number;
   lineHeight: number;
   chatWidthPx: number;
@@ -108,6 +125,8 @@ export interface ReaderSettings {
   sidebarCollapsed: boolean;
   /** Auto-open the Boss Overlay when the window loses focus or the page is hidden. */
   autoBossOnBlur: boolean;
+  /** Optional http(s) URL to navigate to on Boss Key; empty falls back to the built-in code overlay. */
+  bossUrl: string;
   /** Adapter ids whose disguised shell is disabled on their own site only. */
   disabledAdapters: string[];
 }

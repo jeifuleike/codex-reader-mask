@@ -1,18 +1,64 @@
+html {
+  color-scheme: dark;
+  background: #131417;
+  width: 340px;
+  height: 580px;
+  overflow: hidden;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 body {
   margin: 0;
-  width: 320px;
+  width: 340px;
+  height: 580px;
   background: #131417;
   color: #e8e9ec;
+  overflow: hidden;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei",
     sans-serif;
   font-size: 13px;
 }
 
+#app {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
 .popup-wrap {
-  padding: 14px 16px 16px;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 14px 14px 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+.popup-wrap::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.popup-wrap::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.popup-wrap::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+}
+
+.popup-wrap::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
 }
 
 .popup-head {
@@ -99,12 +145,29 @@ body {
   accent-color: #10a37f;
 }
 
+.popup-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .popup-card-title {
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: #8e929c;
+}
+
+.popup-sync-pill {
+  font-size: 10.5px;
+  color: #8e929c;
+  transition: color 0.18s ease;
+}
+
+.popup-sync-pill.is-visible {
+  color: #34d399;
 }
 
 .popup-site-status {
@@ -152,6 +215,33 @@ body {
   min-width: 0;
 }
 
+.popup-site-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.popup-open-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #b4b7bf;
+  font-family: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.popup-open-btn:hover {
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(16, 163, 127, 0.12);
+}
+
 .popup-badge {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 10px;
@@ -177,6 +267,30 @@ body {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
+}
+
+.popup-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.popup-text-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #17181c;
+  color: #e8e9ec;
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.popup-text-input:focus {
+  border-color: #10a37f;
 }
 
 .popup-speed-value {
@@ -288,6 +402,14 @@ body {
 
 .popup-local-reader {
   width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding: 7px 10px;
+  white-space: normal;
+  line-height: 1.4;
+  text-align: center;
+  font-family: inherit;
+  font-size: 12px;
   font-weight: 600;
   color: #34d399;
   border-color: rgba(52, 211, 153, 0.4);
@@ -345,6 +467,7 @@ body {
 
 .popup-update-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;

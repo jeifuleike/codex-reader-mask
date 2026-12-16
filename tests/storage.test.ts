@@ -220,4 +220,19 @@ describe('chrome.storage persistence', () => {
     stop();
     expect(mock.storage.onChanged.removeListener).toHaveBeenCalledWith(listener);
   });
+
+  it('normalizes bossUrl safely and clamps pageMaxChars bounds', () => {
+    expect(normalizeSettings({ bossUrl: 'github.com/org/repo' }).bossUrl).toBe(
+      'https://github.com/org/repo'
+    );
+    expect(normalizeSettings({ bossUrl: 'http://localhost:3000/docs' }).bossUrl).toBe(
+      'http://localhost:3000/docs'
+    );
+    expect(normalizeSettings({ bossUrl: 'javascript:alert(1)' }).bossUrl).toBe('');
+    expect(normalizeSettings({ bossUrl: '   ' }).bossUrl).toBe('');
+
+    expect(normalizeSettings({ pageMaxChars: 100 }).pageMaxChars).toBe(800);
+    expect(normalizeSettings({ pageMaxChars: 99999 }).pageMaxChars).toBe(12000);
+    expect(normalizeSettings({ pageMaxChars: 6000 }).pageMaxChars).toBe(6000);
+  });
 });

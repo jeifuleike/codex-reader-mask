@@ -5,6 +5,7 @@ const SETTINGS_KEY = 'cx_reader_settings_v1';
 
 export const SETTINGS_LIMITS = {
   typewriterCharsPerFrame: { min: 0, max: 20 },
+  pageMaxChars: { min: 800, max: 12000 },
   fontSizePx: { min: 13, max: 18 },
   lineHeight: { min: 1.5, max: 2.2 },
   chatWidthPx: { min: 620, max: 980 }
@@ -14,12 +15,14 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   maskChapters: true,
   enabled: true,
   typewriterCharsPerFrame: 4,
+  pageMaxChars: 3000,
   fontSizePx: 15,
   lineHeight: 1.85,
   chatWidthPx: 780,
   themeOverride: 'auto',
   sidebarCollapsed: false,
   autoBossOnBlur: false,
+  bossUrl: '',
   disabledAdapters: []
 };
 
@@ -30,6 +33,22 @@ function clampNumber(value: unknown, min: number, max: number, fallback: number)
 
 function normalizeThemeOverride(value: unknown, fallback: ThemeOverride): ThemeOverride {
   return value === 'dark' || value === 'light' || value === 'auto' ? value : fallback;
+}
+
+export function normalizeBossUrl(value: unknown, fallback = ''): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  const candidate = /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+  } catch {
+    // Reject malformed URLs.
+  }
+  return fallback;
 }
 
 function normalizeDisabledAdapters(value: unknown, fallback: readonly string[]): string[] {
@@ -53,6 +72,14 @@ export function normalizeSettings(
         SETTINGS_LIMITS.typewriterCharsPerFrame.min,
         SETTINGS_LIMITS.typewriterCharsPerFrame.max,
         fallback.typewriterCharsPerFrame
+      )
+    ),
+    pageMaxChars: Math.round(
+      clampNumber(
+        stored.pageMaxChars,
+        SETTINGS_LIMITS.pageMaxChars.min,
+        SETTINGS_LIMITS.pageMaxChars.max,
+        fallback.pageMaxChars
       )
     ),
     fontSizePx: Math.round(
@@ -86,6 +113,7 @@ export function normalizeSettings(
         : fallback.sidebarCollapsed,
     autoBossOnBlur:
       typeof stored.autoBossOnBlur === 'boolean' ? stored.autoBossOnBlur : fallback.autoBossOnBlur,
+    bossUrl: normalizeBossUrl(stored.bossUrl, fallback.bossUrl),
     disabledAdapters: normalizeDisabledAdapters(stored.disabledAdapters, fallback.disabledAdapters)
   };
 }
