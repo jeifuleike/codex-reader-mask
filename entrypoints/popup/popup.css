@@ -286,6 +286,19 @@ body {
   cursor: default;
 }
 
+.popup-local-reader {
+  width: 100%;
+  font-weight: 600;
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.4);
+  background: rgba(16, 163, 127, 0.12);
+}
+
+.popup-local-reader:hover:not(:disabled) {
+  background: rgba(16, 163, 127, 0.2);
+  border-color: rgba(52, 211, 153, 0.65);
+}
+
 .popup-update {
   gap: 8px;
 }
