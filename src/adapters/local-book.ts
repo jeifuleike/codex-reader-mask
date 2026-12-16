@@ -424,7 +424,6 @@ export class LocalBookAdapter implements SourceAdapter {
           lastActiveFilePath: relativePath,
           updatedAt: now
         };
-        const savedWorkspace = await this.store.saveWorkspace(workspace);
         const record: LocalFileRecord = {
           id: makeFileId(workspaceId, relativePath),
           workspaceId,
@@ -438,13 +437,15 @@ export class LocalBookAdapter implements SourceAdapter {
           currentPageIndex: 0,
           updatedAt: now
         };
-        await this.store.saveFile(record);
-        if (!this.isActivationCurrent(generation)) return record;
-        const activated = await this.enqueueTransition(async () => {
+        const saved = await this.enqueueTransition(async () => {
+          if (!this.isActivationCurrent(generation)) return null;
+          const savedWorkspace = await this.store.saveWorkspace(workspace);
+          if (!this.isActivationCurrent(generation)) return null;
+          await this.store.saveFile(record);
           if (!this.isActivationCurrent(generation)) return null;
           return this.activateWorkspaceInternal(savedWorkspace.id, relativePath, generation);
         });
-        if (activated && this.isActivationCurrent(generation) && this.file) {
+        if (saved && this.isActivationCurrent(generation) && this.file) {
           return this.file;
         }
         return record;

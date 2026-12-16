@@ -545,6 +545,54 @@ describe('LocalBookAdapter', () => {
     });
   });
 
+  it('keeps a superseded same-name import from overwriting the newer stored file', async () => {
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const adapter = makeAdapter(store);
+    adapter.start(() => {});
+
+    const gate = { release: null as (() => void) | null };
+    const originalArrayBuffer = File.prototype.arrayBuffer;
+    let blockedFirst = false;
+    vi.spyOn(File.prototype, 'arrayBuffer').mockImplementation(async function (this: File) {
+      if (!blockedFirst) {
+        blockedFirst = true;
+        await new Promise<void>((resolve) => {
+          gate.release = resolve;
+        });
+      }
+      return originalArrayBuffer.call(this);
+    });
+
+    const olderImport = adapter.importSingleFile(
+      createBookFile('book.txt', '第一章\nolder content')
+    );
+    for (let guard = 0; guard < 20 && !gate.release; guard += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    const newerImport = adapter.importSingleFile(
+      createBookFile('book.txt', '第一章\nnewer content')
+    );
+    const newerRecord = await newerImport;
+    gate.release?.();
+    await olderImport;
+    await adapter.flush();
+
+    const workspaceId = adapter.getState().workspace!.id;
+    expect(adapter.getState().file?.contentHash).toBe(newerRecord.contentHash);
+    expect(await store.getFile(workspaceId, 'book.txt')).toMatchObject({
+      contentHash: newerRecord.contentHash
+    });
+
+    const reopened = makeAdapter(store, true);
+    reopened.start(() => {});
+    await reopened.flush();
+    expect(reopened.getState().file?.contentHash).toBe(newerRecord.contentHash);
+    expect(reopened.getState().file?.chapters[0]?.blocks[0]).toMatchObject({
+      type: 'p',
+      text: expect.stringContaining('newer content')
+    });
+  });
+
   it('supports single-file drops via importDropped and tree filtering stays path-aware', async () => {
     const store = createLocalLibraryStore({ indexedDB: null });
     const adapter = makeAdapter(store);
