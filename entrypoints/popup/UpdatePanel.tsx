@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'preact/hooks';
-import { REPO_URL, UPDATE_COMMAND, type UpdateCheckResult } from '../../src/core/update-checker';
+import {
+  RELEASES_URL,
+  REPO_URL,
+  UPDATE_COMMAND,
+  type UpdateCheckResult
+} from '../../src/core/update-checker';
 import { type UpdateCheckerOptions, useUpdateChecker } from '../../src/ui/hooks/useUpdateChecker';
 
 function formatTime(ts: number | null): string {
@@ -114,6 +119,14 @@ export function UpdatePanel({ checkerOptions }: UpdatePanelProps) {
           <div class="popup-update-actions">
             <a class="popup-link" href={REPO_URL} target="_blank" rel="noreferrer noopener">
               查看 GitHub 仓库
+            </a>
+            <a
+              class="popup-link"
+              href={result?.releaseUrl ?? RELEASES_URL}
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              前往 Release 下载安装包
             </a>
             <button type="button" class="popup-action" onClick={() => void copyCommand()}>
               {copied ? '已复制' : '复制更新命令'}

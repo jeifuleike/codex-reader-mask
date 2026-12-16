@@ -1,0 +1,144 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v3.2.0; defaults to v<package.json version>)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run full verification suite
+        run: pnpm run check
+
+      - name: Package Chrome MV3 zip
+        run: pnpm run zip
+
+      - name: Resolve release tag, changelog notes, and SHA256 checksums
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const crypto = require('node:crypto');
+
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          let tag = process.env.EVENT_NAME === 'push'
+            ? (process.env.REF_NAME || '').trim()
+            : (process.env.INPUT_TAG || '').trim() || `v${pkg.version}`;
+
+          if (!/^v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(tag)) {
+            console.error(`Invalid release tag: "${tag}"`);
+            process.exit(1);
+          }
+
+          const versionNoV = tag.slice(1);
+          const changelog = fs.existsSync('CHANGELOG.md')
+            ? fs.readFileSync('CHANGELOG.md', 'utf8')
+            : '';
+          const lines = changelog.split(/\r?\n/);
+          const escaped = versionNoV.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const headingRe = new RegExp(`^##\\s+\\[?v?${escaped}\\]?(?:\\s|$)`);
+
+          let start = -1;
+          for (let i = 0; i < lines.length; i += 1) {
+            if (headingRe.test(lines[i])) {
+              start = i + 1;
+              break;
+            }
+          }
+
+          const sectionLines = [];
+          if (start !== -1) {
+            for (let i = start; i < lines.length; i += 1) {
+              if (/^##\s+/.test(lines[i])) break;
+              sectionLines.push(lines[i]);
+            }
+          }
+
+          const outDir = path.resolve('.output');
+          const zipFiles = fs.existsSync(outDir)
+            ? fs.readdirSync(outDir).filter((f) => f.endsWith('.zip')).sort()
+            : [];
+          if (zipFiles.length === 0) {
+            console.error('No .zip artifacts found in .output/');
+            process.exit(1);
+          }
+
+          const checksumLines = zipFiles.map((file) => {
+            const hash = crypto
+              .createHash('sha256')
+              .update(fs.readFileSync(path.join(outDir, file)))
+              .digest('hex');
+            return `${hash}  ${file}`;
+          });
+          fs.writeFileSync(path.join(outDir, 'SHA256SUMS.txt'), `${checksumLines.join('\n')}\n`);
+
+          const notesBody = sectionLines.join('\n').trim()
+            || `Codex Reader Mask ${tag} 自动构建发版包。`;
+          const fullNotes = [
+            notesBody,
+            '',
+            '### 安装包校验 (SHA256)',
+            '```text',
+            ...checksumLines,
+            '```',
+            ''
+          ].join('\n');
+          fs.writeFileSync('/tmp/release-notes.md', fullNotes);
+
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\n`);
+          EOF
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" .output/*.zip .output/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --title "$TAG" --notes-file /tmp/release-notes.md
+          else
+            gh release create "$TAG" .output/*.zip .output/SHA256SUMS.txt \
+              --title "$TAG" \
+              --notes-file /tmp/release-notes.md
+          fi

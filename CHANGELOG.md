@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 新增 GitHub Release 自动发版工作流（`.github/workflows/release.yml`）：推送 `v*` 标签或手动触发时自动运行 `pnpm run check` 与 `pnpm run zip`，从 `CHANGELOG.md` 提取对应版本说明并发布带 `.output/*.zip` 安装包及 `SHA256SUMS.txt` 校验值的 Release；同时更新检查结果补充 `releaseUrl`，Popup 发现新版本时新增「前往 Release 下载安装包」快捷外链按钮。
 - 新增扩展内置本地阅读器页面（WXT unlisted page `local-reader.html`）与 `LocalBookAdapter`：支持单文件 `.md` / `.txt` / `.epub` 与文件夹工作区（模式 A 快照上传、模式 B `showDirectoryPicker` 本地目录句柄实时关联），提供 Files / Outline 双视图工作区抽屉、多级目录树与文件名过滤、整页拖放导入、单文件与跨文件平滑连读、底部输入框全工作区检索与命中卡片跳转，并在每次翻页 / 切章 / 切文件时持久化进度与 `lastActiveFilePath`。
 - `MessageTurn` 升级为纯 JSX 安全渲染 Markdown 结构块：深色代码卡片带语言标签与一键 `Copy`、引用竖线样式、`<ul>` / `<ol>` 列表，以及行内代码 / 加粗解析，全程不使用 `innerHTML` / `dangerouslySetInnerHTML`；`Composer` 支持可选 `onAttachClick` 激活 `+` 附件按钮，Popup 新增「打开本地工作区（MD / TXT / EPUB / 文件夹）」直达入口。
 - 新增纯原生零依赖 EPUB 解析器：基于浏览器 / Node 原生 `DecompressionStream('deflate-raw')` 解析 ZIP 中央目录并支持 Stored（0）与 Deflate（8）条目，读取 `META-INF/container.xml` 定位 OPF，解析书名、manifest 与 spine 阅读顺序；章节标题优先取 `toc.ncx` / EPUB3 `nav.xhtml`，回退到章节 XHTML 的 `<h1>` / `<h2>` / `<title>`，正文以纯文本 `ContentBlock[]` 安全提取并复用 TXT 分页逻辑；新增统一入口 `parseLocalBookFile` 按后缀分发 TXT / Markdown / EPUB，并对损坏压缩包抛出中文错误提示。

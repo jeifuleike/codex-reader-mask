@@ -130,9 +130,16 @@ describe('Popup UpdatePanel', () => {
     expect(root.querySelector('.popup-changelog img')).toBeNull();
     expect((window as unknown as { __xss?: number }).__xss).toBeUndefined();
 
-    const repoLink = root.querySelector<HTMLAnchorElement>('.popup-link');
-    expect(repoLink?.getAttribute('href')).toBe('https://github.com/jeifuleike/codex-reader-mask');
-    expect(repoLink?.getAttribute('rel')).toContain('noopener');
+    const links = Array.from(root.querySelectorAll<HTMLAnchorElement>('.popup-link'));
+    expect(links[0]?.getAttribute('href')).toBe('https://github.com/jeifuleike/codex-reader-mask');
+    expect(links[0]?.getAttribute('rel')).toContain('noopener');
+
+    const releaseLink = links.find((link) => link.textContent?.includes('前往 Release 下载安装包'));
+    expect(releaseLink?.getAttribute('href')).toBe(
+      'https://github.com/jeifuleike/codex-reader-mask/releases/latest'
+    );
+    expect(releaseLink?.getAttribute('target')).toBe('_blank');
+    expect(releaseLink?.getAttribute('rel')).toContain('noopener');
 
     const copyBtn = Array.from(root.querySelectorAll<HTMLButtonElement>('.popup-action')).find(
       (btn) => btn.textContent?.includes('复制更新命令')
