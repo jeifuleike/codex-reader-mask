@@ -6,6 +6,24 @@
 
 ### 新增
 
+- 暂无
+
+### 优化
+
+- 暂无
+
+### 修复
+
+- 暂无
+
+### 工程与自动化
+
+- 暂无
+
+## [v3.2.0] - 2026-12-16
+
+### 新增
+
 - 新增纯原生零依赖 MOBI / AZW3 (KF8) 电子书解析器（`src/core/local-library/mobi-parser.ts`）：支持 PalmDB 容器校验、PalmDOC 无压缩与 LZ77 解压、MOBI/EXTH 书名提取、复合文件 KF8 段优先解析与多字节尾部剥离，使用离线 `DOMParser` 将正文安全转为 `ContentBlock[]`（无 `innerHTML`），对 DRM 加密与 Huff/CDIC 压缩给出明确中文提示；同时将 `.epub` / `.mobi` / `.azw3` 全格式接入文件夹工作区、单文件选择器与 Popup 入口。
 - 新增 GitHub Release 自动发版工作流（`.github/workflows/release.yml`）：推送 `v*` 标签或手动触发时自动运行 `pnpm run check` 与 `pnpm run zip`，从 `CHANGELOG.md` 提取对应版本说明并发布带 `.output/*.zip` 安装包及 `SHA256SUMS.txt` 校验值的 Release；同时更新检查结果补充 `releaseUrl`，Popup 发现新版本时新增「前往 Release 下载安装包」快捷外链按钮。
 - 新增扩展内置本地阅读器页面（WXT unlisted page `local-reader.html`）与 `LocalBookAdapter`：支持单文件 `.md` / `.txt` / `.epub` 与文件夹工作区（模式 A 快照上传、模式 B `showDirectoryPicker` 本地目录句柄实时关联），提供 Files / Outline 双视图工作区抽屉、多级目录树与文件名过滤、整页拖放导入、单文件与跨文件平滑连读、底部输入框全工作区检索与命中卡片跳转，并在每次翻页 / 切章 / 切文件时持久化进度与 `lastActiveFilePath`。

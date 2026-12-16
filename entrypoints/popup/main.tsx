@@ -66,6 +66,18 @@ export interface PopupAppProps {
   openLocalReaderImpl?: () => void;
 }
 
+function readPopupVersion(): string {
+  if (typeof chrome !== 'undefined') {
+    try {
+      const version = chrome.runtime?.getManifest?.().version;
+      if (version) return `v${version}`;
+    } catch {
+      // Extension context unavailable; fall back to default.
+    }
+  }
+  return 'v3.2';
+}
+
 function openLocalReaderPage(): void {
   if (typeof chrome !== 'undefined' && chrome.runtime?.getURL) {
     const url = chrome.runtime.getURL('/local-reader.html');
@@ -193,7 +205,7 @@ export function PopupApp({
           <span class="popup-icon">&gt;_</span>
           <span>Codex Reader Mask</span>
         </div>
-        <span class="popup-ver">v3.0</span>
+        <span class="popup-ver">{readPopupVersion()}</span>
       </div>
 
       {settingsError ? (
