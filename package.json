@@ -1,6 +1,6 @@
 {
   "name": "codex-reader-mask",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "private": true,
   "type": "module",
   "description": "将网页阅读器、搜书页与论坛信息流伪装为 Codex / ChatGPT 单栏流式对话界面的 Chrome MV3 扩展。",

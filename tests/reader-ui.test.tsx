@@ -229,7 +229,7 @@ describe('ReaderApp UI integration', () => {
     expect(root.querySelector('#cx-next-pill')?.textContent).toContain('继续输出');
   });
 
-  it('binds Ctrl/Cmd+K to start a new chat without breaking Alt shortcuts', async () => {
+  it('binds Ctrl/Cmd+K to open the command palette without breaking Alt shortcuts', async () => {
     const requestSnapshot = vi.fn();
     let emitRef: ((blocks: ContentBlock[]) => void) | null = null;
     const mockAdapter: SourceAdapter = {
@@ -264,9 +264,17 @@ describe('ReaderApp UI integration', () => {
     await flush();
 
     expect(metaKey.defaultPrevented).toBe(true);
+    expect(root.querySelector('#cx-cmd-palette')).not.toBeNull();
+
+    // Executing the first item ("新建对话 / 刷新当前页快照") resets the chat and requests a snapshot
+    const firstItem = root.querySelector<HTMLButtonElement>('.cx-palette-item');
+    firstItem?.click();
+    await flush();
+    expect(root.querySelector('#cx-cmd-palette')).toBeNull();
     expect(requestSnapshot).toHaveBeenCalledTimes(1);
     expect(root.querySelectorAll('.cx-turn')).toHaveLength(0);
 
+    // Cmd+K toggles the palette open and closed
     window.dispatchEvent(
       new KeyboardEvent('keydown', {
         metaKey: true,
@@ -276,10 +284,19 @@ describe('ReaderApp UI integration', () => {
       })
     );
     await flush();
-    expect(requestSnapshot).toHaveBeenCalledTimes(2);
+    expect(root.querySelector('#cx-cmd-palette')).not.toBeNull();
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        metaKey: true,
+        code: 'KeyK',
+        bubbles: true,
+        cancelable: true
+      })
+    );
+    await flush();
+    expect(root.querySelector('#cx-cmd-palette')).toBeNull();
 
-    // Shift-modified and editable-target key presses must not clear the chat
-    const beforeGuarded = requestSnapshot.mock.calls.length;
+    // Shift-modified and editable-target key presses must not open the palette
     window.dispatchEvent(
       new KeyboardEvent('keydown', {
         ctrlKey: true,
@@ -301,7 +318,7 @@ describe('ReaderApp UI integration', () => {
       })
     );
     await flush();
-    expect(requestSnapshot).toHaveBeenCalledTimes(beforeGuarded);
+    expect(root.querySelector('#cx-cmd-palette')).toBeNull();
     input.remove();
 
     // Alt shortcuts still work after the Cmd/Ctrl+K binding
@@ -317,9 +334,7 @@ describe('ReaderApp UI integration', () => {
     await flush();
     expect(document.documentElement.classList.contains('cx-mask-hidden')).toBe(true);
 
-    // While the reader is hidden, Cmd/Ctrl+K must not reset the reader or
-    // request a fresh snapshot from the unmodified source page.
-    const afterHide = requestSnapshot.mock.calls.length;
+    // While the reader is hidden, Cmd/Ctrl+K must not open the palette
     window.dispatchEvent(
       new KeyboardEvent('keydown', {
         ctrlKey: true,
@@ -329,7 +344,7 @@ describe('ReaderApp UI integration', () => {
       })
     );
     await flush();
-    expect(requestSnapshot).toHaveBeenCalledTimes(afterHide);
+    expect(root.querySelector('#cx-cmd-palette')).toBeNull();
   });
 
   it('keeps the page when a snapshot returns synchronously after a new-chat reset', async () => {
@@ -358,14 +373,7 @@ describe('ReaderApp UI integration', () => {
     await flush();
     expect(root.querySelectorAll('.cx-turn')).toHaveLength(1);
 
-    window.dispatchEvent(
-      new KeyboardEvent('keydown', {
-        ctrlKey: true,
-        code: 'KeyK',
-        bubbles: true,
-        cancelable: true
-      })
-    );
+    root.querySelector<HTMLButtonElement>('.cx-new-chat-btn')?.click();
     await flush();
 
     expect(requestSnapshot).toHaveBeenCalledTimes(1);
@@ -649,12 +657,18 @@ describe('ReaderApp UI integration', () => {
     await flush();
     expect(overlay()?.classList.contains('cx-open')).toBe(true);
 
-    // Held repeats must not close it either; only a new physical press does.
+    // Held repeats must not close it either; asymmetric exit requires a deliberate double Escape.
     esc({ repeat: true });
     esc({ repeat: true });
     await flush();
     expect(overlay()?.classList.contains('cx-open')).toBe(true);
 
+    // A single Escape must not accidentally reveal the reading content.
+    esc();
+    await flush();
+    expect(overlay()?.classList.contains('cx-open')).toBe(true);
+
+    // Second Escape within the window closes the overlay.
     esc();
     await flush();
     expect(overlay()?.classList.contains('cx-open')).toBe(false);
@@ -1075,5 +1089,193 @@ describe('ReaderApp UI integration', () => {
     root.querySelector<HTMLButtonElement>('.cx-copy-btn')?.click();
     await flush();
     expect(writeText).toHaveBeenCalledWith('first half second half\n\nAfter');
+  });
+
+  it('tracks reader cursor across repeated prev/next flips and spontaneous redraws without duplicating turns', async () => {
+    installChromeSettings({ typewriterCharsPerFrame: 0 });
+    let emitBlocks: ((blocks: ContentBlock[]) => void) | null = null;
+    const pages = [
+      [{ type: 'p' as const, text: 'Page one unique content for cursor verification' }],
+      [{ type: 'p' as const, text: 'Page two unique content for cursor verification' }],
+      [{ type: 'p' as const, text: 'Page three unique content for cursor verification' }]
+    ];
+    let idx = 0;
+
+    const adapter: SourceAdapter = {
+      id: 'weread',
+      name: 'Mock WeRead',
+      mode: 'reader',
+      match: () => true,
+      start: (emit) => {
+        emitBlocks = emit;
+      },
+      next: () => {
+        if (idx < pages.length - 1) {
+          idx += 1;
+          // Simulate slight canvas redraw drift on revisit of page 3
+          const variant =
+            idx === 2 && revisitCount > 0
+              ? [{ type: 'p' as const, text: 'Page three redrawn slightly differently on revisit' }]
+              : pages[idx];
+          emitBlocks?.(variant);
+        }
+      },
+      prev: () => {
+        if (idx > 0) {
+          idx -= 1;
+          emitBlocks?.(pages[idx]);
+        }
+      },
+      getCurrentChapter: () => '第一章',
+      getTheme: () => 'dark'
+    };
+
+    let revisitCount = 0;
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={adapter} />, root);
+    await flush();
+
+    // Initial page 1
+    emitBlocks!(pages[0]);
+    await flush();
+
+    const nextBtn = () => root.querySelector<HTMLButtonElement>('#cx-next-pill');
+    const prevBtn = () => root.querySelector<HTMLButtonElement>('#cx-prev-pill');
+
+    // Flip forward to page 2 and page 3
+    nextBtn()?.click();
+    await flush();
+    nextBtn()?.click();
+    await flush();
+    expect(root.querySelectorAll('.cx-turn')).toHaveLength(3);
+
+    // Flip back to page 2, then forward to page 3 with slightly altered canvas text
+    revisitCount += 1;
+    prevBtn()?.click();
+    await flush();
+    nextBtn()?.click();
+    await flush();
+
+    // Must still have exactly 3 turns in order 1 -> 2 -> 3, with slot 3 updated in-place
+    const turns = Array.from(root.querySelectorAll('.cx-turn'));
+    expect(turns).toHaveLength(3);
+    expect(turns[0].textContent).toContain('ctx #1');
+    expect(turns[1].textContent).toContain('ctx #2');
+    expect(turns[2].textContent).toContain('ctx #3');
+    expect(turns[2].textContent).toContain('redrawn slightly differently');
+
+    // Spontaneous redraw without pagination must refresh slot 3 in-place, not append #4
+    emitBlocks!([{ type: 'p', text: 'Page three spontaneous repaint without user flip' }]);
+    await flush();
+    const afterRedraw = Array.from(root.querySelectorAll('.cx-turn'));
+    expect(afterRedraw).toHaveLength(3);
+    expect(afterRedraw[2].textContent).toContain('spontaneous repaint');
+  });
+
+  it('supports hold-Space peek while boss overlay is open and keeps blur auto-boss in-page', async () => {
+    installChromeSettings({ autoBossOnBlur: true, bossUrl: 'https://example.com/work' });
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('mock-site', emitRef)} />, root);
+    await flush();
+
+    // Blur auto-boss must open the in-page overlay even when bossUrl is configured.
+    window.dispatchEvent(new Event('blur'));
+    await flush();
+    const overlay = root.querySelector<HTMLElement>('#cx-boss-overlay');
+    expect(overlay?.classList.contains('cx-open')).toBe(true);
+    expect(overlay?.classList.contains('cx-peeking')).toBe(false);
+
+    // Hold Space to peek, release Space to cover immediately.
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true }));
+    await flush();
+    expect(overlay?.classList.contains('cx-peeking')).toBe(true);
+
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
+    await flush();
+    expect(overlay?.classList.contains('cx-peeking')).toBe(false);
+  });
+
+  it('supports slash commands, chapter cross-fade, Alt typography shortcuts, and inline boundary notices', async () => {
+    const { read } = installChromeSettings({
+      fontSizePx: 15,
+      chatWidthPx: 780,
+      typewriterCharsPerFrame: 0
+    });
+    let emitRef: ((blocks: ContentBlock[]) => void) | null = null;
+    const selectChapter = vi.fn();
+    const openNextBook = vi.fn();
+
+    const mockAdapter: SourceAdapter = {
+      id: 'local-reader',
+      name: 'Local Reader',
+      mode: 'reader',
+      match: () => true,
+      start: (emit) => {
+        emitRef = emit;
+      },
+      next: () => {},
+      prev: () => {},
+      isAtEnd: () => true,
+      nextSource: () => ({ label: 'book-2.epub', open: openNextBook }),
+      getChapters: () => [
+        { index: 0, title: '第一章 起源', active: true },
+        { index: 1, title: '第二章 演进', active: false }
+      ],
+      selectChapter
+    };
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={mockAdapter} />, root);
+    await flush();
+
+    emitRef!([{ type: 'p', text: '第一章正文内容' }]);
+    await flush();
+
+    // Slash command /ch 2 triggers chapter switch while keeping previous content faded until new blocks arrive
+    const input = root.querySelector<HTMLTextAreaElement>('#cx-composer-input')!;
+    input.value = '/ch 2';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flush();
+
+    expect(selectChapter).toHaveBeenCalledWith(1);
+    expect(root.querySelector('#cx-chat-feed')?.classList.contains('cx-feed-switching')).toBe(true);
+    expect(root.querySelectorAll('.cx-turn')).toHaveLength(1);
+
+    // Emitting chapter 2 blocks replaces old turns and clears switching state
+    emitRef!([{ type: 'p', text: '第二章全新正文' }]);
+    await flush();
+    expect(root.querySelector('#cx-chat-feed')?.classList.contains('cx-feed-switching')).toBe(
+      false
+    );
+    expect(root.textContent).toContain('第二章全新正文');
+    expect(root.textContent).not.toContain('第一章正文内容');
+
+    // Alt+= increases font size and Alt+W cycles chat width
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { altKey: true, code: 'Equal', bubbles: true })
+    );
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { altKey: true, code: 'KeyW', bubbles: true })
+    );
+    await flush();
+    expect(document.documentElement.style.getPropertyValue('--cx-font-size')).toBe('16px');
+    expect(document.documentElement.style.getPropertyValue('--cx-chat-width')).toBe('920px');
+    expect(read().fontSizePx).toBe(16);
+    expect(read().chatWidthPx).toBe(920);
+
+    // Slash command /help renders inline system notice
+    input.value = '/help';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flush();
+    expect(root.querySelector('#cx-system-notice')?.textContent).toContain('/ch');
   });
 });

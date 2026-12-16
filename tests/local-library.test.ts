@@ -310,6 +310,28 @@ const x = 1;
     expect(withList.chapters[0].blocks).toEqual([{ type: 'list', items: ['item', 'other'] }]);
   });
 
+  it('parses GFM pipe tables with alignment and inline code pipes', () => {
+    const md = [
+      '## 校验用例',
+      '| 请求体 | 预期状态码 | 失败阶段 |',
+      '| :--- | :---: | ---: |',
+      '| `{"title":" "}` | `400` | Bean Validation |',
+      '| `{"a":"x|y"}` | `201` | 全部通过 |'
+    ].join('\n');
+    const parsed = parseMarkdown(md);
+    expect(parsed.chapters[0].blocks).toEqual([
+      {
+        type: 'table',
+        headers: ['请求体', '预期状态码', '失败阶段'],
+        align: ['left', 'center', 'right'],
+        rows: [
+          ['`{"title":" "}`', '`400`', 'Bean Validation'],
+          ['`{"a":"x|y"}`', '`201`', '全部通过']
+        ]
+      }
+    ]);
+  });
+
   it('computes stable content hashes regardless of BOM and CRLF', () => {
     const a = computeContentHash('hello\r\nworld');
     const b = computeContentHash('\uFEFFhello\nworld');

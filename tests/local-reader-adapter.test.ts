@@ -665,6 +665,43 @@ describe('LocalBookAdapter', () => {
     expect(JSON.stringify(tree)).toContain('sub/a.md');
     expect(emitted.length).toBeGreaterThan(0);
   });
+
+  it('respects autoContinueFiles=false and dynamically repaginates with setPageMaxChars', async () => {
+    const store = createLocalLibraryStore({ indexedDB: null });
+    const adapter = new LocalBookAdapter({
+      store,
+      autoLoadLastWorkspace: false,
+      autoContinueFiles: false,
+      pageMaxChars: 1500,
+      now: () => 2000
+    });
+    const emitted: ContentBlock[][] = [];
+    adapter.start((blocks) => emitted.push(blocks));
+
+    const longBody = Array.from(
+      { length: 12 },
+      (_, idx) => `第${idx + 1}段：${'正'.repeat(280)}`
+    ).join('\n\n');
+    await adapter.importFolderFiles([
+      createBookFile('a.txt', `第一章 长文\n${longBody}`),
+      createBookFile('b.txt', '第一章 另一本书\n不应自动拼接')
+    ]);
+    await adapter.flush();
+
+    expect(adapter.getState().file?.relativePath).toBe('a.txt');
+    expect(adapter.getPageInfo()).toMatch(/^1\/1 · 1\/[2-9]/);
+
+    // Expanding pageMaxChars merges the chapter into a single continuous page without re-importing.
+    adapter.setPageMaxChars(10000);
+    expect(adapter.getPageInfo()).toBe('1/1 · 1/1');
+
+    // Reaching the end of a.txt does NOT silently bleed into b.txt when autoContinueFiles is false.
+    const emitCountBefore = emitted.length;
+    adapter.next();
+    await adapter.flush();
+    expect(adapter.getState().file?.relativePath).toBe('a.txt');
+    expect(emitted.length).toBe(emitCountBefore);
+  });
 });
 
 describe('MessageTurn safe Markdown rendering', () => {
@@ -682,6 +719,12 @@ describe('MessageTurn safe Markdown rendering', () => {
         { type: 'code', lang: 'ts', code: 'const html = "<img src=x onerror=alert(1)>";' },
         { type: 'quote', text: '引用 **重点** 与 `code`' },
         { type: 'list', ordered: true, items: ['第一 `项`', '第二'] },
+        {
+          type: 'table',
+          headers: ['字段', '状态码'],
+          align: ['left', 'center'],
+          rows: [['`title`', '`400`']]
+        },
         { type: 'p', text: '正文 **加粗** 和 `inline` <script>alert(1)</script>' }
       ]
     };
@@ -705,6 +748,10 @@ describe('MessageTurn safe Markdown rendering', () => {
     expect(root.querySelector('ol li code.cx-inline-code')?.textContent).toBe('项');
     expect(root.querySelector('p strong')?.textContent).toBe('加粗');
     expect(root.querySelector('p code.cx-inline-code')?.textContent).toBe('inline');
+    expect(root.querySelector('table.cx-table thead th')?.textContent).toBe('字段');
+    expect(root.querySelector('table.cx-table tbody td code.cx-inline-code')?.textContent).toBe(
+      'title'
+    );
 
     expect(root.querySelector('script')).toBeNull();
     expect(root.querySelector('img')).toBeNull();

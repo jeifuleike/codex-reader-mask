@@ -5,6 +5,7 @@ import {
   DEFAULT_SETTINGS,
   SETTINGS_LIMITS,
   loadSettingsOrThrow,
+  normalizeBossUrl,
   saveSettingsOrThrow
 } from '../../src/core/storage';
 import type { ReaderSettings, ThemeOverride } from '../../src/types/adapter';
@@ -19,6 +20,12 @@ const SITE_LABELS: Record<string, string> = {
   twitter: 'X / Twitter'
 };
 
+const SITE_URLS: Record<string, string> = {
+  weread: 'https://weread.qq.com/web/shelf',
+  'weread-search': 'https://weread.qq.com/',
+  twitter: 'https://x.com/'
+};
+
 const THEME_OPTIONS: ReadonlyArray<{ value: ThemeOverride; label: string }> = [
   { value: 'auto', label: '跟随原站' },
   { value: 'dark', label: '深色' },
@@ -29,6 +36,13 @@ const WIDTH_PRESETS: ReadonlyArray<{ value: number; label: string }> = [
   { value: 660, label: '紧凑' },
   { value: 780, label: '标准' },
   { value: 920, label: '宽屏' }
+];
+
+const PAGE_CHARS_PRESETS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 1500, label: '1.5k' },
+  { value: 3000, label: '3k' },
+  { value: 6000, label: '6k' },
+  { value: 10000, label: '10k' }
 ];
 
 function siteLabel(adapterId: string): string {
@@ -78,6 +92,16 @@ function readPopupVersion(): string {
   return 'v3.2';
 }
 
+function openExternalUrl(url: string): void {
+  if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
+    chrome.tabs.create({ url });
+    return;
+  }
+  if (typeof window !== 'undefined' && typeof window.open === 'function') {
+    window.open(url, '_blank', 'noopener');
+  }
+}
+
 function openLocalReaderPage(): void {
   if (typeof chrome !== 'undefined' && chrome.runtime?.getURL) {
     const url = chrome.runtime.getURL('/local-reader.html');
@@ -102,11 +126,20 @@ export function PopupApp({
   openLocalReaderImpl = openLocalReaderPage
 }: PopupAppProps) {
   const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_SETTINGS);
+  const [bossUrlDraft, setBossUrlDraft] = useState('');
   const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [syncedVisible, setSyncedVisible] = useState(false);
   const [activeUrl, setActiveUrl] = useState<string | null>(null);
   const [detected, setDetected] = useState(false);
   const pendingSettingsRef = useRef<ReaderSettings>(DEFAULT_SETTINGS);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const syncedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (syncedTimerRef.current) clearTimeout(syncedTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -115,6 +148,7 @@ export function PopupApp({
         if (cancelled) return;
         pendingSettingsRef.current = loaded;
         setSettings(loaded);
+        setBossUrlDraft(loaded.bossUrl);
       })
       .catch(() => {
         if (cancelled) return;
@@ -152,6 +186,12 @@ export function PopupApp({
         pendingSettingsRef.current = next;
         setSettings(next);
         setSettingsError(null);
+        setSyncedVisible(true);
+        if (syncedTimerRef.current) clearTimeout(syncedTimerRef.current);
+        syncedTimerRef.current = setTimeout(() => {
+          syncedTimerRef.current = null;
+          setSyncedVisible(false);
+        }, 1600);
       } catch {
         // Roll the UI back to the last persisted value so it never shows an unsaved change.
         setSettings(pendingSettingsRef.current);
@@ -186,6 +226,14 @@ export function PopupApp({
       );
       return next === current.fontSizePx ? {} : { fontSizePx: next };
     });
+  };
+
+  const commitBossUrl = (raw: string) => {
+    const normalized = normalizeBossUrl(raw, settings.bossUrl);
+    setBossUrlDraft(normalized);
+    if (normalized !== settings.bossUrl) {
+      update({ bossUrl: normalized });
+    }
   };
 
   const toggleSite = (adapterId: string) => {
@@ -231,7 +279,7 @@ export function PopupApp({
 
         <div class="popup-row">
           <div>
-            <div class="popup-label">伪装章节标题</div>
+            <div class="popup-label">会话别名</div>
             <div class="popup-sub">替换为技术排查会话标题</div>
           </div>
           <button
@@ -257,6 +305,31 @@ export function PopupApp({
             {settings.autoBossOnBlur ? 'ON' : 'OFF'}
           </button>
         </div>
+
+        <div class="popup-field popup-boss-url">
+          <div class="popup-label">老板键跳转页面</div>
+          <div class="popup-input-row">
+            <input
+              type="url"
+              class="popup-text-input"
+              aria-label="老板键跳转网址"
+              placeholder="留空用代码遮罩，如 https://github.com"
+              value={bossUrlDraft}
+              onInput={(e) => setBossUrlDraft((e.target as HTMLInputElement).value)}
+              onBlur={() => commitBossUrl(bossUrlDraft)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitBossUrl(bossUrlDraft);
+                }
+              }}
+            />
+            <button type="button" class="popup-action" onClick={() => commitBossUrl(bossUrlDraft)}>
+              保存
+            </button>
+          </div>
+          <div class="popup-sub">填网址后按 Alt+Q / 双击 Esc 直接跳转，再按 Alt+Q 跳回阅读页</div>
+        </div>
       </div>
 
       <div class="popup-card">
@@ -270,21 +343,35 @@ export function PopupApp({
           {registry.listAdapters().map((adapter) => {
             const disabled = settings.disabledAdapters.includes(adapter.id);
             const isCurrent = adapter.id === activeSiteId;
+            const siteUrl = SITE_URLS[adapter.id];
             return (
               <div class="popup-row popup-site-row" data-adapter-id={adapter.id} key={adapter.id}>
                 <div class="popup-site-meta">
                   <span class="popup-label">{siteLabel(adapter.id)}</span>
                   {isCurrent && <span class="popup-badge">当前</span>}
                 </div>
-                <button
-                  type="button"
-                  class={disabled ? 'popup-toggle' : 'popup-toggle is-on'}
-                  title={disabled ? '点击在该站点启用伪装外壳' : '点击在该站点停用伪装外壳'}
-                  aria-label={`${siteLabel(adapter.id)}：${disabled ? '启用' : '停用'}伪装外壳`}
-                  onClick={() => toggleSite(adapter.id)}
-                >
-                  {disabled ? 'OFF' : 'ON'}
-                </button>
+                <div class="popup-site-actions">
+                  {siteUrl && (
+                    <button
+                      type="button"
+                      class="popup-open-btn"
+                      title={`打开 ${siteUrl}`}
+                      aria-label={`打开 ${siteLabel(adapter.id)}`}
+                      onClick={() => openExternalUrl(siteUrl)}
+                    >
+                      打开 ↗
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    class={disabled ? 'popup-toggle' : 'popup-toggle is-on'}
+                    title={disabled ? '点击在该站点启用伪装外壳' : '点击在该站点停用伪装外壳'}
+                    aria-label={`${siteLabel(adapter.id)}：${disabled ? '启用' : '停用'}伪装外壳`}
+                    onClick={() => toggleSite(adapter.id)}
+                  >
+                    {disabled ? 'OFF' : 'ON'}
+                  </button>
+                </div>
               </div>
             );
           })}
@@ -296,7 +383,12 @@ export function PopupApp({
       </div>
 
       <div class="popup-card">
-        <div class="popup-card-title">排版与显示</div>
+        <div class="popup-card-head">
+          <div class="popup-card-title">排版与显示</div>
+          <span class={syncedVisible ? 'popup-sync-pill is-visible' : 'popup-sync-pill'}>
+            {syncedVisible ? '已实时同步' : '改动即时生效'}
+          </span>
+        </div>
 
         <div class="popup-row">
           <div>
@@ -385,6 +477,29 @@ export function PopupApp({
             ))}
           </div>
         </div>
+
+        <div class="popup-field">
+          <div class="popup-label">单次输出上限（本地阅读器）</div>
+          <div class="popup-segmented">
+            {PAGE_CHARS_PRESETS.map((preset) => (
+              <button
+                type="button"
+                key={preset.value}
+                data-page-chars={preset.value}
+                class={
+                  settings.pageMaxChars === preset.value
+                    ? 'popup-segment is-active'
+                    : 'popup-segment'
+                }
+                aria-pressed={settings.pageMaxChars === preset.value}
+                title={`${preset.value} 字/页`}
+                onClick={() => update({ pageMaxChars: preset.value })}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       <div class="popup-card">
@@ -401,12 +516,20 @@ export function PopupApp({
 
       <div class="popup-card popup-shortcuts">
         <div class="popup-row">
-          <span>老板键（代码遮罩）</span>
-          <span class="popup-kbd">Alt + Q</span>
+          <span>老板键（开关遮罩）</span>
+          <span class="popup-kbd">Alt + Q / Esc ×2</span>
         </div>
         <div class="popup-row">
-          <span>双击 Esc 唤起代码遮罩</span>
-          <span class="popup-kbd">Esc ×2</span>
+          <span>遮罩态按住偷看正文</span>
+          <span class="popup-kbd">Hold Space</span>
+        </div>
+        <div class="popup-row">
+          <span>命令面板（跳章 / 切文件）</span>
+          <span class="popup-kbd">⌘K / Ctrl+K</span>
+        </div>
+        <div class="popup-row">
+          <span>快速调字号 / 切换栏宽</span>
+          <span class="popup-kbd">Alt +=/− · Alt+W</span>
         </div>
         <div class="popup-row">
           <span>临时切换原站页面</span>

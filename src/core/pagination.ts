@@ -17,6 +17,11 @@ export function computeBlocksSignature(blocks: readonly ContentBlock[]): string 
         const prefix = b.continuation ? 'cont:' : '';
         return `${prefix}${b.ordered ? 'ol' : 'ul'}:${(b.items || []).join('\u001f')}`;
       }
+      if (b.type === 'table') {
+        const head = (b.headers || []).join('|');
+        const body = (b.rows || []).map((row) => row.join('|')).join('\n');
+        return `table:${head}\n${body}`;
+      }
       return b.text || '';
     })
     .join('\n')
@@ -57,4 +62,22 @@ export function trimPages(
 ): PageRecord[] {
   if (pages.length <= maxPages) return pages.slice();
   return pages.slice(pages.length - maxPages);
+}
+
+export function upsertPageBySlot(
+  existing: readonly PageRecord[],
+  record: PageRecord,
+  maxPages: number = MAX_SESSION_PAGES
+): PageRecord[] {
+  const idx = existing.findIndex((p) => p.pageNum === record.pageNum);
+  const next =
+    idx !== -1
+      ? existing.map((item, i) => (i === idx ? record : item))
+      : [...existing, record].sort((a, b) => a.pageNum - b.pageNum);
+  if (next.length <= maxPages) return next;
+  const activeIdx = next.findIndex((p) => p.pageNum === record.pageNum);
+  if (activeIdx !== -1 && activeIdx < next.length - 1 - activeIdx) {
+    return next.slice(0, maxPages);
+  }
+  return next.slice(next.length - maxPages);
 }

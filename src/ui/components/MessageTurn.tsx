@@ -1,7 +1,7 @@
-import type { ComponentChildren } from 'preact';
+import { Component, type ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { CodeBlock, ContentBlock, PageRecord, TextBlock } from '../../types/adapter';
-import { type TypewriterController, useTypewriter } from '../hooks/useTypewriter';
+import type { CodeBlock, ContentBlock, PageRecord } from '../../types/adapter';
+import { type TypewriterController, useTypewriterProgress } from '../hooks/useTypewriter';
 import { ContentCard } from './ContentCard';
 
 interface MessageTurnProps {
@@ -24,6 +24,8 @@ function blocksToPlainText(blocks: readonly ContentBlock[]): string {
       text = block.code;
     } else if (block.type === 'list') {
       text = block.items.join(block.continuation ? '' : '\n');
+    } else if (block.type === 'table') {
+      text = [block.headers.join('\t'), ...block.rows.map((row) => row.join('\t'))].join('\n');
     } else {
       text = block.text;
     }
@@ -70,6 +72,7 @@ async function copyToClipboard(text: string): Promise<boolean> {
 }
 
 function renderInline(text: string): ComponentChildren {
+  if (!text.includes('`') && !text.includes('**')) return text;
   const nodes: ComponentChildren[] = [];
   let buffer = '';
   let index = 0;
@@ -156,7 +159,151 @@ function CodeBlockCard({
   );
 }
 
-export function MessageTurn({
+function renderStaticBlock(
+  block: ContentBlock,
+  sig: string,
+  idx: number,
+  onNotify?: (message: string) => void
+): ComponentChildren {
+  if (block.type === 'card') {
+    return <ContentCard key={`${sig}-c-${idx}`} block={block} />;
+  }
+  if (block.type === 'code') {
+    return <CodeBlockCard key={`${sig}-code-${idx}`} block={block} onNotify={onNotify} />;
+  }
+  if (block.type === 'quote') {
+    return (
+      <blockquote key={`${sig}-q-${idx}`} class="cx-quote">
+        {renderInline(block.text)}
+      </blockquote>
+    );
+  }
+  if (block.type === 'list') {
+    if (block.continuation) {
+      const paragraphs: ComponentChildren[] = [];
+      for (let i = 0; i < block.items.length; i += 1) {
+        paragraphs.push(<p key={`${sig}-lcp-${idx}-${i}`}>{renderInline(block.items[i])}</p>);
+      }
+      return (
+        <div key={`${sig}-lc-${idx}`} class="cx-list-continuation" data-continuation="true">
+          {paragraphs}
+        </div>
+      );
+    }
+    const items: ComponentChildren[] = [];
+    for (let i = 0; i < block.items.length; i += 1) {
+      items.push(<li key={`${sig}-li-${idx}-${i}`}>{renderInline(block.items[i])}</li>);
+    }
+    return block.ordered ? (
+      <ol key={`${sig}-ol-${idx}`}>{items}</ol>
+    ) : (
+      <ul key={`${sig}-ul-${idx}`}>{items}</ul>
+    );
+  }
+  if (block.type === 'table') {
+    const headers: ComponentChildren[] = [];
+    for (let col = 0; col < block.headers.length; col += 1) {
+      const align = block.align?.[col] ?? undefined;
+      headers.push(
+        <th key={`${sig}-th-${idx}-${col}`} style={align ? { textAlign: align } : undefined}>
+          {renderInline(block.headers[col])}
+        </th>
+      );
+    }
+    const bodyRows: ComponentChildren[] = [];
+    for (let r = 0; r < block.rows.length; r += 1) {
+      const cells: ComponentChildren[] = [];
+      for (let col = 0; col < block.rows[r].length; col += 1) {
+        const align = block.align?.[col] ?? undefined;
+        cells.push(
+          <td key={`${sig}-td-${idx}-${r}-${col}`} style={align ? { textAlign: align } : undefined}>
+            {renderInline(block.rows[r][col])}
+          </td>
+        );
+      }
+      bodyRows.push(<tr key={`${sig}-tr-${idx}-${r}`}>{cells}</tr>);
+    }
+    return (
+      <div key={`${sig}-tbl-${idx}`} class="cx-table-wrap">
+        <table class="cx-table">
+          <thead>
+            <tr>{headers}</tr>
+          </thead>
+          <tbody>{bodyRows}</tbody>
+        </table>
+      </div>
+    );
+  }
+  if (block.type === 'h') {
+    return <h3 key={`${sig}-h-${idx}`}>{renderInline(block.text)}</h3>;
+  }
+  return <p key={`${sig}-p-${idx}`}>{renderInline(block.text)}</p>;
+}
+
+function renderStreamingBlock(block: ContentBlock, sig: string, idx: number, charIdx: number) {
+  const cursor = <span class="cx-cursor" />;
+  if (block.type === 'table') {
+    const headers: ComponentChildren[] = [];
+    for (let col = 0; col < block.headers.length; col += 1) {
+      const align = block.align?.[col] ?? undefined;
+      headers.push(
+        <th key={`${sig}-th-${idx}-${col}`} style={align ? { textAlign: align } : undefined}>
+          {renderInline(block.headers[col])}
+        </th>
+      );
+    }
+    const bodyRows: ComponentChildren[] = [];
+    for (let r = 0; r < block.rows.length; r += 1) {
+      const cells: ComponentChildren[] = [];
+      for (let col = 0; col < block.rows[r].length; col += 1) {
+        const align = block.align?.[col] ?? undefined;
+        cells.push(
+          <td key={`${sig}-td-${idx}-${r}-${col}`} style={align ? { textAlign: align } : undefined}>
+            {renderInline(block.rows[r][col])}
+          </td>
+        );
+      }
+      bodyRows.push(<tr key={`${sig}-tr-${idx}-${r}`}>{cells}</tr>);
+    }
+    return (
+      <div key={`${sig}-tbl-${idx}`} class="cx-table-wrap">
+        <table class="cx-table">
+          <thead>
+            <tr>{headers}</tr>
+          </thead>
+          <tbody>{bodyRows}</tbody>
+        </table>
+      </div>
+    );
+  }
+  if (block.type === 'h') {
+    return (
+      <h3 key={`${sig}-sh-${idx}`}>
+        {renderInline(block.text.slice(0, charIdx))}
+        {cursor}
+      </h3>
+    );
+  }
+  if (block.type === 'p') {
+    return (
+      <p key={`${sig}-sp-${idx}`}>
+        {renderInline(block.text.slice(0, charIdx))}
+        {cursor}
+      </p>
+    );
+  }
+  if (block.type === 'quote') {
+    return (
+      <blockquote key={`${sig}-sq-${idx}`} class="cx-quote">
+        {renderInline(block.text.slice(0, charIdx))}
+        {cursor}
+      </blockquote>
+    );
+  }
+  return renderStaticBlock(block, sig, idx);
+}
+
+function MessageTurnInner({
   record,
   isCurrent,
   charsPerFrame,
@@ -165,16 +312,19 @@ export function MessageTurn({
 }: MessageTurnProps) {
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hasRichBlocks = useMemo(
-    () => record.blocks.some((b) => b.type !== 'h' && b.type !== 'p'),
-    [record.blocks]
-  );
-  const textBlocks = useMemo(
+  const hasCards = useMemo(() => record.blocks.some((b) => b.type === 'card'), [record.blocks]);
+  const blockLengths = useMemo(
     () =>
-      hasRichBlocks
+      hasCards
         ? []
-        : record.blocks.filter((b): b is TextBlock => b.type === 'h' || b.type === 'p'),
-    [hasRichBlocks, record.blocks]
+        : record.blocks.map((b) => {
+            if (b.type === 'h' || b.type === 'p' || b.type === 'quote') return b.text.length;
+            if (b.type === 'code') return Math.min(b.code.length, 24);
+            if (b.type === 'list') return Math.min(b.items.join('').length, 24);
+            if (b.type === 'table') return 24;
+            return 0;
+          }),
+    [hasCards, record.blocks]
   );
 
   const registerCb = useMemo(() => {
@@ -182,11 +332,16 @@ export function MessageTurn({
     return (ctrl: TypewriterController | null) => onRegisterStream(record.sig, ctrl);
   }, [onRegisterStream, record.sig]);
 
-  const renderedSlices = useTypewriter(
-    textBlocks,
-    record.animate && !hasRichBlocks,
+  const progress = useTypewriterProgress(
+    blockLengths,
+    record.animate && !hasCards,
     charsPerFrame,
     registerCb
+  );
+
+  const staticNodes = useMemo(
+    () => record.blocks.map((block, idx) => renderStaticBlock(block, record.sig, idx, onNotify)),
+    [record.blocks, record.sig, onNotify]
   );
 
   useEffect(() => {
@@ -243,81 +398,60 @@ export function MessageTurn({
               <span class="cx-thought-icon">✦</span>
               <span>Thought for {thoughtSeconds}s</span>
             </span>
-            <span class="cx-page-tag">{pageBadgeText}</span>
+            <span
+              class={isCurrent ? 'cx-page-tag is-current' : 'cx-page-tag'}
+              title={isCurrent ? '原页面当前渲染位置' : undefined}
+            >
+              {isCurrent && <span class="cx-live-dot" aria-hidden="true" />}
+              {pageBadgeText}
+            </span>
             {copyButton}
           </div>
         ) : (
           <div class="cx-turn-head-inline">
-            <span class="cx-page-tag">{pageBadgeText}</span>
+            <span
+              class={isCurrent ? 'cx-page-tag is-current' : 'cx-page-tag'}
+              title={isCurrent ? '原页面当前渲染位置' : undefined}
+            >
+              {isCurrent && <span class="cx-live-dot" aria-hidden="true" />}
+              {pageBadgeText}
+            </span>
             {copyButton}
           </div>
         )}
 
         <div class="cx-assistant-content">
-          {hasRichBlocks
-            ? record.blocks.map((block, idx) => {
-                if (block.type === 'card') {
-                  return <ContentCard key={`${record.sig}-c-${idx}`} block={block} />;
-                }
-                if (block.type === 'code') {
-                  return (
-                    <CodeBlockCard
-                      key={`${record.sig}-code-${idx}`}
-                      block={block}
-                      onNotify={onNotify}
-                    />
-                  );
-                }
-                if (block.type === 'quote') {
-                  return (
-                    <blockquote key={`${record.sig}-q-${idx}`} class="cx-quote">
-                      {renderInline(block.text)}
-                    </blockquote>
-                  );
-                }
-                if (block.type === 'list') {
-                  if (block.continuation) {
-                    return (
-                      <div
-                        key={`${record.sig}-lc-${idx}`}
-                        class="cx-list-continuation"
-                        data-continuation="true"
-                      >
-                        {block.items.map((item, itemIdx) => (
-                          <p key={`${record.sig}-lcp-${idx}-${itemIdx}`}>{renderInline(item)}</p>
-                        ))}
-                      </div>
-                    );
-                  }
-                  const items = block.items.map((item, itemIdx) => (
-                    <li key={`${record.sig}-li-${idx}-${itemIdx}`}>{renderInline(item)}</li>
-                  ));
-                  return block.ordered ? (
-                    <ol key={`${record.sig}-ol-${idx}`}>{items}</ol>
-                  ) : (
-                    <ul key={`${record.sig}-ul-${idx}`}>{items}</ul>
-                  );
-                }
-                if (block.type === 'h') {
-                  return <h3 key={`${record.sig}-h-${idx}`}>{renderInline(block.text)}</h3>;
-                }
-                return <p key={`${record.sig}-p-${idx}`}>{renderInline(block.text)}</p>;
-              })
-            : renderedSlices.map((slice, idx) =>
-                slice.type === 'h' ? (
-                  <h3 key={`${record.sig}-th-${idx}`}>
-                    {renderInline(slice.text)}
-                    {slice.showCursor && <span class="cx-cursor" />}
-                  </h3>
-                ) : (
-                  <p key={`${record.sig}-tp-${idx}`}>
-                    {renderInline(slice.text)}
-                    {slice.showCursor && <span class="cx-cursor" />}
-                  </p>
-                )
-              )}
+          {hasCards || progress.done ? (
+            staticNodes
+          ) : (
+            <>
+              {staticNodes.slice(0, progress.blockIdx)}
+              {progress.blockIdx < record.blocks.length
+                ? renderStreamingBlock(
+                    record.blocks[progress.blockIdx],
+                    record.sig,
+                    progress.blockIdx,
+                    progress.charIdx
+                  )
+                : null}
+            </>
+          )}
         </div>
       </div>
     </div>
   );
+}
+
+export class MessageTurn extends Component<MessageTurnProps> {
+  shouldComponentUpdate(nextProps: MessageTurnProps): boolean {
+    return (
+      nextProps.record !== this.props.record ||
+      nextProps.isCurrent !== this.props.isCurrent ||
+      nextProps.charsPerFrame !== this.props.charsPerFrame
+    );
+  }
+
+  render() {
+    return <MessageTurnInner {...this.props} />;
+  }
 }

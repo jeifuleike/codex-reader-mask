@@ -3,10 +3,11 @@ import { BOSS_SCENES, resolveBossScene } from '../../config/disguise';
 
 interface BossOverlayProps {
   open: boolean;
+  peeking?: boolean;
   onClose: () => void;
 }
 
-export function BossOverlay({ open, onClose }: BossOverlayProps) {
+export function BossOverlay({ open, peeking = false, onClose }: BossOverlayProps) {
   const [sceneIndex, setSceneIndex] = useState(-1);
   const [prevOpen, setPrevOpen] = useState(false);
 
@@ -17,9 +18,10 @@ export function BossOverlay({ open, onClose }: BossOverlayProps) {
   }
 
   const scene = resolveBossScene(sceneIndex);
+  const overlayClass = open ? (peeking ? 'cx-open cx-peeking' : 'cx-open') : '';
 
   return (
-    <div id="cx-boss-overlay" class={open ? 'cx-open' : ''} data-scene-id={scene.id}>
+    <div id="cx-boss-overlay" class={overlayClass} data-scene-id={scene.id}>
       <div class="cx-boss-topbar">
         <div class="cx-header-left">
           <span class="cx-model-name">Codex</span>
@@ -27,6 +29,9 @@ export function BossOverlay({ open, onClose }: BossOverlayProps) {
           <span class="cx-boss-subtitle">{scene.subtitle}</span>
         </div>
         <div class="cx-boss-actions">
+          <span class="cx-boss-peek-hint" title="按住空格键临时偷看正文，松手立即恢复遮罩">
+            Hold Space
+          </span>
           <button
             type="button"
             class="cx-boss-next"
@@ -36,7 +41,12 @@ export function BossOverlay({ open, onClose }: BossOverlayProps) {
           >
             Next Scene
           </button>
-          <button type="button" class="cx-header-btn" onClick={onClose}>
+          <button
+            type="button"
+            class="cx-header-btn"
+            title="退出遮罩 (Alt+Q 或双击 Esc)"
+            onClick={onClose}
+          >
             <span>Close</span>
             <span class="cx-kbd">Alt+Q</span>
           </button>

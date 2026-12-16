@@ -6,6 +6,7 @@ import {
   type LocalParsedDocument,
   LocalWorkspaceManager,
   type LocalWorkspaceRecord,
+  TXT_PAGE_MAX_CHARS,
   type WorkspaceSearchResult,
   type WorkspaceSyncResult,
   compareNaturalText,
@@ -17,6 +18,7 @@ import {
   localLibraryStore,
   localWorkspaceManager,
   makeFileId,
+  paginateBlocks,
   parseLocalBookFile,
   searchInBook,
   searchInWorkspace
@@ -37,6 +39,12 @@ export interface LocalBookAdapterOptions {
   searchLimit?: number;
   /** Resume the most recently updated workspace when `start()` finds no active file. */
   autoLoadLastWorkspace?: boolean;
+  /** Whether flipping past the start/end of a file automatically loads the neighbor file. */
+  autoContinueFiles?: boolean;
+  /** Maximum characters per page when dynamically paginating chapter blocks. */
+  pageMaxChars?: number;
+  /** Debounce delay in ms before writing reading progress to IndexedDB. */
+  persistDelayMs?: number;
 }
 
 export interface LocalBookState {
@@ -87,6 +95,9 @@ function blockFingerprintText(block: ContentBlock): string {
   if (block.type === 'code') return block.code;
   if (block.type === 'quote') return block.text;
   if (block.type === 'list') return block.items.join('\n');
+  if (block.type === 'table') {
+    return [block.headers.join('|'), ...block.rows.map((row) => row.join('|'))].join('\n');
+  }
   return block.text;
 }
 
@@ -146,6 +157,10 @@ export class LocalBookAdapter implements SourceAdapter {
   private readonly now: () => number;
   private readonly searchLimit: number;
   private readonly autoLoadLastWorkspace: boolean;
+  private readonly autoContinueFiles: boolean;
+  private readonly persistDelayMs: number;
+  private pageMaxChars: number;
+  private pageCache = new Map<string, ContentBlock[][]>();
 
   private workspace: LocalWorkspaceRecord | null = null;
   private file: LocalFileRecord | null = null;
@@ -159,6 +174,16 @@ export class LocalBookAdapter implements SourceAdapter {
   private readonly listeners = new Set<(state: LocalBookState) => void>();
   private readonly tasks = new Set<Promise<unknown>>();
   private persistQueue: Promise<void> = Promise.resolve();
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingPersistPayload: {
+    workspaceId: string;
+    relativePath: string;
+    chapterIndex: number;
+    pageIndex: number;
+    updatedAt: number;
+    workspaceChanged: boolean;
+  } | null = null;
+  private lastPersistedActivePath = new Map<string, string>();
   private transitionQueue: Promise<unknown> = Promise.resolve();
   private activationGeneration = 0;
   private readonly singleFileImportGen = new Map<string, number>();
@@ -172,6 +197,39 @@ export class LocalBookAdapter implements SourceAdapter {
     this.now = options.now ?? (() => Date.now());
     this.searchLimit = options.searchLimit ?? 60;
     this.autoLoadLastWorkspace = options.autoLoadLastWorkspace ?? true;
+    this.autoContinueFiles = options.autoContinueFiles ?? true;
+    this.pageMaxChars = Math.max(800, Math.round(options.pageMaxChars ?? TXT_PAGE_MAX_CHARS));
+    this.persistDelayMs = Math.max(0, Math.round(options.persistDelayMs ?? 0));
+  }
+
+  setPageMaxChars(maxChars: number): void {
+    const next = Math.max(800, Math.min(12000, Math.round(maxChars)));
+    if (next === this.pageMaxChars) return;
+    this.pageMaxChars = next;
+    this.pageCache.clear();
+    if (!this.file) return;
+    const chapter = this.currentChapter();
+    const pages = this.chapterPages(chapter);
+    this.currentPageIndex = Math.max(
+      0,
+      Math.min(this.currentPageIndex, Math.max(0, pages.length - 1))
+    );
+    this.helpers?.clearFeed?.();
+    this.emitCurrentPage();
+    this.notifyState();
+  }
+
+  private chapterPages(chapter: LocalFileRecord['chapters'][number] | undefined): ContentBlock[][] {
+    if (!chapter) return [];
+    if (this.pageMaxChars === TXT_PAGE_MAX_CHARS && chapter.pages.length > 0) {
+      return chapter.pages;
+    }
+    const cacheKey = `${this.file?.id ?? ''}:${chapter.index}:${this.pageMaxChars}`;
+    const cached = this.pageCache.get(cacheKey);
+    if (cached) return cached;
+    const computed = paginateBlocks(chapter.blocks, this.pageMaxChars);
+    this.pageCache.set(cacheKey, computed);
+    return computed;
   }
 
   match(url: URL): boolean {
@@ -195,7 +253,7 @@ export class LocalBookAdapter implements SourceAdapter {
     if (!this.file) return '';
     const chapters = this.file.chapters;
     const chapter = this.currentChapter();
-    const pages = chapter?.pages ?? [];
+    const pages = this.chapterPages(chapter);
     const chapterPart =
       chapters.length > 0 ? `${this.currentChapterIndex + 1}/${chapters.length}` : '0/0';
     const pagePart = pages.length > 0 ? `${this.currentPageIndex + 1}/${pages.length}` : '0/0';
@@ -253,7 +311,7 @@ export class LocalBookAdapter implements SourceAdapter {
     this.emitBlocks?.([
       {
         type: 'p',
-        text: '尚未打开本地工作区。点击顶部 Workspace 抽屉或底部 + 按钮，选择、拖入 .md / .txt / .epub 文件与文件夹；也支持上传整个文件夹或关联本地目录。'
+        text: '尚未打开本地工作区。点击顶部「工作区」按钮或底部 + 按钮，选择或拖入 .md / .txt / .epub / .mobi / .azw3 文件与文件夹开始阅读。'
       }
     ]);
   }
@@ -273,7 +331,7 @@ export class LocalBookAdapter implements SourceAdapter {
     if (!this.file) return;
     const chapters = this.file.chapters;
     const chapter = this.currentChapter();
-    const pages = chapter?.pages ?? [];
+    const pages = this.chapterPages(chapter);
     if (this.currentPageIndex + 1 < pages.length) {
       this.currentPageIndex += 1;
       this.afterNavigation();
@@ -285,6 +343,7 @@ export class LocalBookAdapter implements SourceAdapter {
       this.afterNavigation();
       return;
     }
+    if (!this.autoContinueFiles) return;
     const nextPath = this.neighborFile(1);
     if (nextPath) {
       void this.trackTask(
@@ -299,8 +358,6 @@ export class LocalBookAdapter implements SourceAdapter {
 
   prev(): void {
     if (!this.file) return;
-    const chapter = this.currentChapter();
-    const pages = chapter?.pages ?? [];
     if (this.currentPageIndex > 0) {
       this.currentPageIndex -= 1;
       this.afterNavigation();
@@ -309,15 +366,44 @@ export class LocalBookAdapter implements SourceAdapter {
     if (this.currentChapterIndex > 0) {
       this.currentChapterIndex -= 1;
       const previousChapter = this.file.chapters[this.currentChapterIndex];
-      const previousPages = previousChapter?.pages ?? [];
+      const previousPages = this.chapterPages(previousChapter);
       this.currentPageIndex = Math.max(0, previousPages.length - 1);
       this.afterNavigation();
       return;
     }
+    if (!this.autoContinueFiles) return;
     const prevPath = this.neighborFile(-1);
     const workspaceId = this.workspace?.id;
     if (!prevPath || !workspaceId) return;
     void this.trackTask(this.loadPreviousFileAtEnd(prevPath, workspaceId));
+  }
+
+  isAtStart(): boolean {
+    if (!this.file) return true;
+    return this.currentChapterIndex <= 0 && this.currentPageIndex <= 0;
+  }
+
+  isAtEnd(): boolean {
+    if (!this.file) return true;
+    const chapters = this.file.chapters;
+    const chapter = this.currentChapter();
+    const pages = this.chapterPages(chapter);
+    const atLastPage = this.currentPageIndex + 1 >= pages.length;
+    const atLastChapter = this.currentChapterIndex + 1 >= chapters.length;
+    if (!atLastPage || !atLastChapter) return false;
+    return !this.autoContinueFiles || !this.neighborFile(1);
+  }
+
+  nextSource(): { label: string; open: () => void } | null {
+    const nextPath = this.neighborFile(1);
+    if (!nextPath) return null;
+    const label = nextPath.split('/').pop() || nextPath;
+    return {
+      label,
+      open: () => {
+        void this.switchFile(nextPath);
+      }
+    };
   }
 
   onQuery(keyword: string): void {
@@ -360,6 +446,11 @@ export class LocalBookAdapter implements SourceAdapter {
 
   /** Wait until all queued I/O, search and persistence operations settle. */
   async flush(): Promise<void> {
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+      this.drainPendingPersist();
+    }
     for (let guard = 0; guard < 100; guard += 1) {
       if (this.tasks.size === 0) {
         await Promise.resolve();
@@ -601,7 +692,8 @@ export class LocalBookAdapter implements SourceAdapter {
   private currentBlocks(): ContentBlock[] {
     const chapter = this.currentChapter();
     if (!chapter) return [];
-    return chapter.pages[this.currentPageIndex] ?? chapter.blocks ?? [];
+    const pages = this.chapterPages(chapter);
+    return pages[this.currentPageIndex] ?? chapter.blocks ?? [];
   }
 
   private emitCurrentPage(): void {
@@ -868,17 +960,53 @@ export class LocalBookAdapter implements SourceAdapter {
     const chapterIndex = this.currentChapterIndex;
     const pageIndex = this.currentPageIndex;
     const updatedAt = this.now();
+    const workspaceChanged = this.lastPersistedActivePath.get(workspaceId) !== relativePath;
+
+    this.pendingPersistPayload = {
+      workspaceId,
+      relativePath,
+      chapterIndex,
+      pageIndex,
+      updatedAt,
+      workspaceChanged
+    };
+
+    if (this.persistDelayMs > 0) {
+      if (this.persistTimer) clearTimeout(this.persistTimer);
+      this.persistTimer = setTimeout(() => {
+        this.persistTimer = null;
+        this.drainPendingPersist();
+      }, this.persistDelayMs);
+      return;
+    }
+
+    this.drainPendingPersist();
+  }
+
+  private drainPendingPersist(): void {
+    const payload = this.pendingPersistPayload;
+    if (!payload) return;
+    this.pendingPersistPayload = null;
 
     const run = this.persistQueue
       .then(async () => {
-        await this.store.updateProgress(workspaceId, relativePath, chapterIndex, pageIndex);
-        const latest = await this.store.getWorkspace(workspaceId);
-        if (!latest) return;
-        await this.store.saveWorkspace({
-          ...latest,
-          lastActiveFilePath: relativePath,
-          updatedAt
-        });
+        await this.store.updateProgress(
+          payload.workspaceId,
+          payload.relativePath,
+          payload.chapterIndex,
+          payload.pageIndex
+        );
+        if (payload.workspaceChanged) {
+          const latest = await this.store.getWorkspace(payload.workspaceId);
+          if (latest) {
+            await this.store.saveWorkspace({
+              ...latest,
+              lastActiveFilePath: payload.relativePath,
+              updatedAt: payload.updatedAt
+            });
+            this.lastPersistedActivePath.set(payload.workspaceId, payload.relativePath);
+          }
+        }
         this.setPersistError(null);
       })
       .catch((error: unknown) => {

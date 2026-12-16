@@ -522,6 +522,11 @@ export function parseMobi(input: ArrayBuffer | Uint8Array): LocalParsedDocument 
         .map((block) => {
           if (block.type === 'code') return block.code;
           if (block.type === 'list') return block.items.join('\n');
+          if (block.type === 'table') {
+            return [block.headers.join(' | '), ...block.rows.map((row) => row.join(' | '))].join(
+              '\n'
+            );
+          }
           if (block.type === 'card') return block.title;
           return block.text;
         })

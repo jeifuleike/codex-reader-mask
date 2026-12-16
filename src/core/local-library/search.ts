@@ -15,6 +15,8 @@ function blockToSearchText(block: ContentBlock): string {
       return block.text;
     case 'list':
       return block.items.join(block.continuation ? '' : '\n');
+    case 'table':
+      return [block.headers.join(' | '), ...block.rows.map((row) => row.join(' | '))].join('\n');
     default:
       return block.text;
   }
