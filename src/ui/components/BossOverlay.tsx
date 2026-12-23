@@ -1,23 +1,38 @@
 import { useState } from 'preact/hooks';
-import { BOSS_SCENES, resolveBossScene } from '../../config/disguise';
+import { BOSS_SCENES, createCustomBossScene, resolveBossScene } from '../../config/disguise';
+import type { BossScene, CustomBossScene } from '../../types/adapter';
 
 interface BossOverlayProps {
   open: boolean;
   peeking?: boolean;
   onClose: () => void;
+  customBossScene?: CustomBossScene | null;
 }
 
-export function BossOverlay({ open, peeking = false, onClose }: BossOverlayProps) {
+export function BossOverlay({
+  open,
+  peeking = false,
+  onClose,
+  customBossScene = null
+}: BossOverlayProps) {
   const [sceneIndex, setSceneIndex] = useState(-1);
   const [prevOpen, setPrevOpen] = useState(false);
+
+  const customScene = createCustomBossScene(customBossScene);
+  const scenes: readonly BossScene[] = customScene ? [customScene, ...BOSS_SCENES] : BOSS_SCENES;
+  const sceneCount = scenes.length;
+
+  const advance = () =>
+    setSceneIndex((prev) => (((prev + 1) % sceneCount) + sceneCount) % sceneCount);
 
   // Advance to the next scene on each open, adjusted during render so no stale scene paints.
   if (open !== prevOpen) {
     setPrevOpen(open);
-    if (open) setSceneIndex((prev) => (prev + 1) % BOSS_SCENES.length);
+    if (open) advance();
   }
 
-  const scene = resolveBossScene(sceneIndex);
+  const normalizedIndex = ((sceneIndex % sceneCount) + sceneCount) % sceneCount;
+  const scene = scenes[normalizedIndex] ?? resolveBossScene(sceneIndex);
   const overlayClass = open ? (peeking ? 'cx-open cx-peeking' : 'cx-open') : '';
 
   return (
@@ -37,7 +52,7 @@ export function BossOverlay({ open, peeking = false, onClose }: BossOverlayProps
             class="cx-boss-next"
             title="切换到下一套技术场景"
             aria-label="Next Scene"
-            onClick={() => setSceneIndex((prev) => (prev + 1) % BOSS_SCENES.length)}
+            onClick={advance}
           >
             Next Scene
           </button>
@@ -55,9 +70,11 @@ export function BossOverlay({ open, peeking = false, onClose }: BossOverlayProps
 
       <div class="cx-boss-body">
         <div class="cx-boss-container">
-          <div class="cx-user-bubble-wrap">
-            <div class="cx-user-bubble">{scene.userPrompt}</div>
-          </div>
+          {scene.userPrompt && (
+            <div class="cx-user-bubble-wrap">
+              <div class="cx-user-bubble">{scene.userPrompt}</div>
+            </div>
+          )}
 
           <div class="cx-thought-bar">
             <span class="cx-thought-icon">✦</span>
@@ -66,18 +83,26 @@ export function BossOverlay({ open, peeking = false, onClose }: BossOverlayProps
 
           <div class="cx-boss-answer">
             <p>{scene.intro}</p>
-            <div class="cx-boss-code-head">
-              <span>{scene.language}</span>
-            </div>
-            <pre class="cx-boss-pre">
-              <code>{scene.code}</code>
-            </pre>
-            <h3>关键落地约束</h3>
-            <ul>
-              {scene.constraints.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
+            {scene.code && (
+              <>
+                <div class="cx-boss-code-head">
+                  <span>{scene.language}</span>
+                </div>
+                <pre class="cx-boss-pre">
+                  <code>{scene.code}</code>
+                </pre>
+              </>
+            )}
+            {scene.constraints.length > 0 && (
+              <>
+                <h3>关键落地约束</h3>
+                <ul>
+                  {scene.constraints.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </>
+            )}
           </div>
         </div>
       </div>

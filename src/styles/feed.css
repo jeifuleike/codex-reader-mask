@@ -357,6 +357,35 @@
   border: 1px solid var(--cx-border);
 }
 
+.cx-media-shield-btn {
+  border: 1px solid var(--cx-border);
+  background: transparent;
+  color: var(--cx-text-muted);
+  font-family: var(--cx-font-mono);
+  font-size: 11.5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.cx-media-shield-btn:hover {
+  color: var(--cx-text);
+  background: var(--cx-bg-hover);
+}
+
+.cx-media-grid.cx-media-shielded .cx-media-shield-img {
+  filter: blur(14px);
+  opacity: 0.3;
+  cursor: pointer;
+  transition: filter 0.18s ease, opacity 0.18s ease;
+}
+
+.cx-media-grid.cx-media-shielded .cx-media-shield-img:hover,
+.cx-media-grid.cx-media-revealed .cx-media-shield-img {
+  filter: none;
+  opacity: 1;
+}
+
 .cx-loading-line {
   padding-left: 32px;
   font-size: 13px;

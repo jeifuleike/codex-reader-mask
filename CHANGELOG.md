@@ -8,6 +8,7 @@
 
 - 扩展设置模型：新增自定义伪装标题（`customMaskTitle`）、自定义老板键场景（`customBossScene`）、图片护盾模式（`imageShieldMode`：`off` / `blur` / `collapse`）与自动滚动速度（`autoScrollSpeed`，10–120 px/s），旧版存储自动补齐默认值并归一化越界或非法值。
 - 伪装配置新增自定义标题解析与自定义老板键场景构造辅助函数（纯 JSX 安全渲染，无 `innerHTML`），`TitleMaskController` 支持运行时切换自定义伪装标题并在隐藏时恢复原站标题。
+- 老板键自定义场景渲染落地：Popup 可将自定义场景优先展示并纳入 `Next Scene` 轮换；阅读页同步应用自定义伪装标题；Popup 新增「防穿帮高级配置」支持自定义标题、图片护盾三段切换（关闭 / 模糊 / 折叠）与自定义老板键场景编辑及重置，实时同步至已打开阅读页。
 
 ### 优化
 

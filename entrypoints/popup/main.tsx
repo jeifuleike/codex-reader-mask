@@ -8,7 +8,12 @@ import {
   normalizeBossUrl,
   saveSettingsOrThrow
 } from '../../src/core/storage';
-import type { ReaderSettings, ThemeOverride } from '../../src/types/adapter';
+import type {
+  CustomBossScene,
+  ImageShieldMode,
+  ReaderSettings,
+  ThemeOverride
+} from '../../src/types/adapter';
 import { UpdatePanel } from './UpdatePanel';
 import './popup.css';
 
@@ -44,6 +49,23 @@ const PAGE_CHARS_PRESETS: ReadonlyArray<{ value: number; label: string }> = [
   { value: 6000, label: '6k' },
   { value: 10000, label: '10k' }
 ];
+
+const IMAGE_SHIELD_OPTIONS: ReadonlyArray<{ value: ImageShieldMode; label: string }> = [
+  { value: 'off', label: '关闭' },
+  { value: 'blur', label: '模糊' },
+  { value: 'collapse', label: '折叠' }
+];
+
+const EMPTY_BOSS_SCENE: CustomBossScene = {
+  subtitle: '',
+  language: '',
+  userPrompt: '',
+  code: ''
+};
+
+function draftFromScene(scene: CustomBossScene | null): CustomBossScene {
+  return scene ? { ...EMPTY_BOSS_SCENE, ...scene } : { ...EMPTY_BOSS_SCENE };
+}
 
 function siteLabel(adapterId: string): string {
   return SITE_LABELS[adapterId] || adapterId;
@@ -127,6 +149,9 @@ export function PopupApp({
 }: PopupAppProps) {
   const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_SETTINGS);
   const [bossUrlDraft, setBossUrlDraft] = useState('');
+  const [maskTitleDraft, setMaskTitleDraft] = useState('');
+  const [sceneDraft, setSceneDraft] = useState<CustomBossScene>({ ...EMPTY_BOSS_SCENE });
+  const sceneDraftRef = useRef<CustomBossScene>({ ...EMPTY_BOSS_SCENE });
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [syncedVisible, setSyncedVisible] = useState(false);
   const [activeUrl, setActiveUrl] = useState<string | null>(null);
@@ -149,6 +174,10 @@ export function PopupApp({
         pendingSettingsRef.current = loaded;
         setSettings(loaded);
         setBossUrlDraft(loaded.bossUrl);
+        setMaskTitleDraft(loaded.customMaskTitle);
+        const scene = draftFromScene(loaded.customBossScene);
+        sceneDraftRef.current = scene;
+        setSceneDraft(scene);
       })
       .catch(() => {
         if (cancelled) return;
@@ -244,6 +273,25 @@ export function PopupApp({
         : [...disabled, adapterId];
       return { disabledAdapters: next };
     });
+  };
+
+  const updateMaskTitle = (value: string) => {
+    setMaskTitleDraft(value);
+    update({ customMaskTitle: value });
+  };
+
+  const updateSceneField = (field: keyof CustomBossScene, value: string) => {
+    const next = { ...sceneDraftRef.current, [field]: value };
+    sceneDraftRef.current = next;
+    setSceneDraft(next);
+    update({ customBossScene: next });
+  };
+
+  const resetCustomScene = () => {
+    const empty = { ...EMPTY_BOSS_SCENE };
+    sceneDraftRef.current = empty;
+    setSceneDraft(empty);
+    update({ customBossScene: null });
   };
 
   return (
@@ -499,6 +547,83 @@ export function PopupApp({
               </button>
             ))}
           </div>
+        </div>
+      </div>
+
+      <div class="popup-card popup-anti-leak">
+        <div class="popup-card-title">防穿帮高级配置</div>
+
+        <div class="popup-field">
+          <div class="popup-label">自定义伪装标题</div>
+          <input
+            type="text"
+            class="popup-text-input"
+            aria-label="自定义伪装标题"
+            placeholder="留空使用默认伪装标题"
+            value={maskTitleDraft}
+            onInput={(e) => updateMaskTitle((e.target as HTMLInputElement).value)}
+          />
+        </div>
+
+        <div class="popup-field">
+          <div class="popup-label">图片防穿帮护盾</div>
+          <div class="popup-segmented">
+            {IMAGE_SHIELD_OPTIONS.map((option) => (
+              <button
+                type="button"
+                key={option.value}
+                data-image-shield={option.value}
+                class={
+                  settings.imageShieldMode === option.value
+                    ? 'popup-segment is-active'
+                    : 'popup-segment'
+                }
+                aria-pressed={settings.imageShieldMode === option.value}
+                onClick={() => update({ imageShieldMode: option.value })}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div class="popup-field">
+          <div class="popup-label">自定义老板键场景</div>
+          <input
+            type="text"
+            class="popup-text-input"
+            aria-label="自定义场景副标题"
+            placeholder="副标题（如：支付对账脚本排查）"
+            value={sceneDraft.subtitle}
+            onInput={(e) => updateSceneField('subtitle', (e.target as HTMLInputElement).value)}
+          />
+          <input
+            type="text"
+            class="popup-text-input"
+            aria-label="自定义场景语言"
+            placeholder="语言标签（如：TypeScript）"
+            value={sceneDraft.language}
+            onInput={(e) => updateSceneField('language', (e.target as HTMLInputElement).value)}
+          />
+          <textarea
+            class="popup-textarea"
+            aria-label="自定义场景提问"
+            placeholder="提问 / 场景描述"
+            rows={2}
+            value={sceneDraft.userPrompt}
+            onInput={(e) => updateSceneField('userPrompt', (e.target as HTMLTextAreaElement).value)}
+          />
+          <textarea
+            class="popup-textarea"
+            aria-label="自定义场景代码片段"
+            placeholder="代码片段"
+            rows={4}
+            value={sceneDraft.code}
+            onInput={(e) => updateSceneField('code', (e.target as HTMLTextAreaElement).value)}
+          />
+          <button type="button" class="popup-open-btn popup-scene-reset" onClick={resetCustomScene}>
+            重置自定义场景
+          </button>
         </div>
       </div>
 

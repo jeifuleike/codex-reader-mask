@@ -32,6 +32,7 @@ import type {
 import { BossOverlay } from './components/BossOverlay';
 import { CommandPalette, type CommandPaletteItem } from './components/CommandPalette';
 import { Composer } from './components/Composer';
+import { ImageShieldContext } from './components/ContentCard';
 import { Header } from './components/Header';
 import { MessageTurn } from './components/MessageTurn';
 import { Sidebar } from './components/Sidebar';
@@ -1143,6 +1144,11 @@ export function ReaderApp({
     if (shellVisible) adapter.setNativeChapterMask?.(settings.maskChapters);
   }, [adapter, settings.maskChapters, shellVisible]);
 
+  // Keep the disguised tab title in sync with the configured custom mask title.
+  useEffect(() => {
+    titleMaskRef.current?.setMaskTitle(settings.customMaskTitle);
+  }, [settings.customMaskTitle]);
+
   // Receive global Alt+Q command forwarded from background service worker
   useEffect(() => {
     if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) return;
@@ -1510,7 +1516,7 @@ export function ReaderApp({
   const showEmptyState = Boolean(emptyState) && pages.length === 0 && !loadingText;
 
   return (
-    <>
+    <ImageShieldContext.Provider value={settings.imageShieldMode}>
       <div id="cx-app">
         <Sidebar
           pageCount={pages.length}
@@ -1636,8 +1642,13 @@ export function ReaderApp({
         items={paletteItems}
         onClose={() => setIsPaletteOpen(false)}
       />
-      <BossOverlay open={isBossOpen} peeking={isBossPeeking} onClose={handleToggleBoss} />
+      <BossOverlay
+        open={isBossOpen}
+        peeking={isBossPeeking}
+        onClose={handleToggleBoss}
+        customBossScene={settings.customBossScene}
+      />
       <Toast message={toast.message} visible={toast.visible} />
-    </>
+    </ImageShieldContext.Provider>
   );
 }
