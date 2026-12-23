@@ -366,6 +366,57 @@ describe('disguise helpers', () => {
     ).toBeNull();
   });
 
+  it('does not capture a coincidental mask title as the original title after remasking', () => {
+    document.title = 'Original Host';
+    const controller = new TitleMaskController();
+    controller.start();
+    expect(document.title).toBe(MASK_TITLE);
+
+    controller.setHidden(true);
+    expect(document.title).toBe('Original Host');
+
+    document.title = MASK_TITLE;
+    controller.setHidden(false);
+    expect(document.title).toBe(MASK_TITLE);
+
+    controller.setHidden(true);
+    expect(document.title).toBe('Original Host');
+    controller.dispose();
+  });
+
+  it('clears ownership when the host sets the same title without a controller write', () => {
+    document.title = 'Original Host';
+    const controller = new TitleMaskController();
+    controller.start();
+    controller.setHidden(true);
+
+    document.title = MASK_TITLE;
+    controller.setHidden(false);
+    controller.setMaskTitle('Custom Mask');
+    expect(document.title).toBe('Custom Mask');
+
+    controller.setHidden(true);
+    expect(document.title).toBe(MASK_TITLE);
+    controller.dispose();
+  });
+
+  it('tracks only titles written by the controller across mask title changes', () => {
+    document.title = 'Original Host';
+    const controller = new TitleMaskController();
+    controller.start();
+
+    controller.setMaskTitle('Custom Mask');
+    expect(document.title).toBe('Custom Mask');
+
+    document.title = 'Host Title Changed';
+    controller.setMaskTitle('Another Mask');
+    expect(document.title).toBe('Another Mask');
+
+    controller.setHidden(true);
+    expect(document.title).toBe('Host Title Changed');
+    controller.dispose();
+  });
+
   it('applies a custom mask title through TitleMaskController and restores the original title', () => {
     document.title = 'Original Host';
     const controller = new TitleMaskController();

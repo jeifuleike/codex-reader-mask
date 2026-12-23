@@ -42,6 +42,7 @@ export class TitleMaskController {
   dispose(): void {
     this.observer?.disconnect();
     this.observer = null;
+    this.appliedMaskTitle = null;
   }
 
   private captureOriginalFavicons(): void {
@@ -74,13 +75,16 @@ export class TitleMaskController {
       return;
     }
 
+    const ownsTitle = this.appliedMaskTitle !== null && document.title === this.appliedMaskTitle;
     if (document.title !== this.maskTitle) {
-      if (document.title && document.title !== this.appliedMaskTitle) {
+      if (!ownsTitle && document.title) {
         this.originalTitle = document.title;
       }
       document.title = this.maskTitle;
+      this.appliedMaskTitle = this.maskTitle;
+    } else if (!ownsTitle) {
+      this.appliedMaskTitle = null;
     }
-    this.appliedMaskTitle = this.maskTitle;
 
     if (!document.querySelector('link[data-cx-favicon="1"]')) {
       for (const el of document.querySelectorAll('link[rel*="icon"]')) {
