@@ -1,3 +1,4 @@
+import { normalizeCustomBossScene, normalizeCustomMaskTitle } from '../config/disguise';
 import type { ReaderSettings, ThemeOverride } from '../types/adapter';
 
 const MASK_PREF_KEY = 'cx_reader_mask_chapters_v1';
@@ -8,7 +9,8 @@ export const SETTINGS_LIMITS = {
   pageMaxChars: { min: 800, max: 12000 },
   fontSizePx: { min: 13, max: 18 },
   lineHeight: { min: 1.5, max: 2.2 },
-  chatWidthPx: { min: 620, max: 980 }
+  chatWidthPx: { min: 620, max: 980 },
+  autoScrollSpeed: { min: 10, max: 120 }
 } as const;
 
 export const DEFAULT_SETTINGS: ReaderSettings = {
@@ -23,8 +25,14 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   sidebarCollapsed: false,
   autoBossOnBlur: false,
   bossUrl: '',
-  disabledAdapters: []
+  disabledAdapters: [],
+  customMaskTitle: '',
+  customBossScene: null,
+  imageShieldMode: 'off',
+  autoScrollSpeed: 36
 };
+
+const IMAGE_SHIELD_MODES = ['off', 'blur', 'collapse'] as const;
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
@@ -55,6 +63,12 @@ function normalizeDisabledAdapters(value: unknown, fallback: readonly string[]):
   if (!Array.isArray(value)) return [...fallback];
   const ids = value.filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
   return Array.from(new Set(ids));
+}
+
+function normalizeImageShieldMode(value: unknown, fallback: ReaderSettings['imageShieldMode']) {
+  return IMAGE_SHIELD_MODES.includes(value as ReaderSettings['imageShieldMode'])
+    ? (value as ReaderSettings['imageShieldMode'])
+    : fallback;
 }
 
 export function normalizeSettings(
@@ -114,7 +128,24 @@ export function normalizeSettings(
     autoBossOnBlur:
       typeof stored.autoBossOnBlur === 'boolean' ? stored.autoBossOnBlur : fallback.autoBossOnBlur,
     bossUrl: normalizeBossUrl(stored.bossUrl, fallback.bossUrl),
-    disabledAdapters: normalizeDisabledAdapters(stored.disabledAdapters, fallback.disabledAdapters)
+    disabledAdapters: normalizeDisabledAdapters(stored.disabledAdapters, fallback.disabledAdapters),
+    customMaskTitle:
+      stored.customMaskTitle === undefined
+        ? fallback.customMaskTitle
+        : normalizeCustomMaskTitle(stored.customMaskTitle),
+    customBossScene:
+      stored.customBossScene === undefined
+        ? fallback.customBossScene
+        : normalizeCustomBossScene(stored.customBossScene),
+    imageShieldMode: normalizeImageShieldMode(stored.imageShieldMode, fallback.imageShieldMode),
+    autoScrollSpeed: Math.round(
+      clampNumber(
+        stored.autoScrollSpeed,
+        SETTINGS_LIMITS.autoScrollSpeed.min,
+        SETTINGS_LIMITS.autoScrollSpeed.max,
+        fallback.autoScrollSpeed
+      )
+    )
   };
 }
 

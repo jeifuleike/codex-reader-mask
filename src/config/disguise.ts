@@ -1,4 +1,14 @@
+import type { BossScene, CustomBossScene } from '../types/adapter';
+
 export const MASK_TITLE = 'Codex - Architecture & Refactoring';
+export const MASK_TITLE_MAX_LENGTH = 80;
+
+export const CUSTOM_BOSS_SCENE_LIMITS = {
+  subtitle: { maxLength: 80 },
+  language: { maxLength: 32 },
+  userPrompt: { maxLength: 600 },
+  code: { maxLength: 12000 }
+} as const;
 
 const MASK_FAVICON_SVG = [
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">',
@@ -34,17 +44,6 @@ export const FOLLOWUP_PROMPTS: readonly string[] = [
 
 export const INITIAL_PROMPT =
   '请结合当前上下文，把这段架构演进与核心脉络整理成连贯说明，保留完整细节。';
-
-export interface BossScene {
-  id: string;
-  subtitle: string;
-  language: string;
-  thinkingSeconds: number;
-  userPrompt: string;
-  intro: string;
-  code: string;
-  constraints: readonly string[];
-}
 
 export const BOSS_SCENES: readonly BossScene[] = [
   {
@@ -299,4 +298,55 @@ export function createDisguisedTitle(index: number): string {
   const base = FAKE_CHAPTER_TITLES[index % FAKE_CHAPTER_TITLES.length];
   const round = Math.floor(index / FAKE_CHAPTER_TITLES.length);
   return round === 0 ? base : `${base} #${round + 1}`;
+}
+
+function truncateText(value: string, maxLength: number): string {
+  const chars = Array.from(value);
+  return chars.length > maxLength ? chars.slice(0, maxLength).join('') : value;
+}
+
+function normalizeSceneField(value: unknown, maxLength: number): string {
+  if (typeof value !== 'string') return '';
+  return truncateText(value.trim(), maxLength);
+}
+
+export function normalizeCustomMaskTitle(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return truncateText(value.trim(), MASK_TITLE_MAX_LENGTH);
+}
+
+/** Resolves the effective mask title, falling back to the built-in title when blank. */
+export function resolveMaskTitle(customTitle?: string | null): string {
+  const normalized = normalizeCustomMaskTitle(customTitle);
+  return normalized || MASK_TITLE;
+}
+
+export function normalizeCustomBossScene(value: unknown): CustomBossScene | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Record<string, unknown>;
+  const scene: CustomBossScene = {
+    subtitle: normalizeSceneField(raw.subtitle, CUSTOM_BOSS_SCENE_LIMITS.subtitle.maxLength),
+    language: normalizeSceneField(raw.language, CUSTOM_BOSS_SCENE_LIMITS.language.maxLength),
+    userPrompt: normalizeSceneField(raw.userPrompt, CUSTOM_BOSS_SCENE_LIMITS.userPrompt.maxLength),
+    code: normalizeSceneField(raw.code, CUSTOM_BOSS_SCENE_LIMITS.code.maxLength)
+  };
+  const hasContent = Boolean(scene.subtitle || scene.language || scene.userPrompt || scene.code);
+  return hasContent ? scene : null;
+}
+
+export const CUSTOM_BOSS_SCENE_ID = 'custom';
+
+export function createCustomBossScene(input: CustomBossScene | null | undefined): BossScene | null {
+  const scene = normalizeCustomBossScene(input);
+  if (!scene) return null;
+  return {
+    id: CUSTOM_BOSS_SCENE_ID,
+    subtitle: scene.subtitle || '自定义技术场景',
+    language: scene.language || 'TypeScript',
+    thinkingSeconds: 6,
+    userPrompt: scene.userPrompt,
+    intro: '以下为自定义老板键场景：',
+    code: scene.code,
+    constraints: []
+  };
 }

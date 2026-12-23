@@ -1,4 +1,4 @@
-import { MASK_FAVICON, MASK_TITLE } from '../config/disguise';
+import { MASK_FAVICON, MASK_TITLE, resolveMaskTitle } from '../config/disguise';
 
 interface FaviconInfo {
   rel: string;
@@ -9,6 +9,9 @@ interface FaviconInfo {
 export class TitleMaskController {
   private originalTitle = 'Reader';
   private originalFavicons: FaviconInfo[] = [];
+  private maskTitle = MASK_TITLE;
+  private appliedMaskTitle: string | null = null;
+  private ownsTitle = false;
   private isHidden = false;
   private observer: MutationObserver | null = null;
 
@@ -27,6 +30,11 @@ export class TitleMaskController {
     }
   }
 
+  setMaskTitle(title: string | null | undefined): void {
+    this.maskTitle = resolveMaskTitle(title);
+    this.apply();
+  }
+
   setHidden(hidden: boolean): void {
     this.isHidden = hidden;
     this.apply();
@@ -35,6 +43,8 @@ export class TitleMaskController {
   dispose(): void {
     this.observer?.disconnect();
     this.observer = null;
+    this.appliedMaskTitle = null;
+    this.ownsTitle = false;
   }
 
   private captureOriginalFavicons(): void {
@@ -48,6 +58,8 @@ export class TitleMaskController {
 
   private apply(): void {
     if (this.isHidden) {
+      this.appliedMaskTitle = null;
+      this.ownsTitle = false;
       if (document.title !== this.originalTitle) {
         document.title = this.originalTitle;
       }
@@ -66,11 +78,21 @@ export class TitleMaskController {
       return;
     }
 
-    if (document.title !== MASK_TITLE) {
-      if (document.title && document.title !== MASK_TITLE) {
+    if (this.ownsTitle && document.title !== this.appliedMaskTitle) {
+      this.appliedMaskTitle = null;
+      this.ownsTitle = false;
+    }
+
+    if (!this.ownsTitle) {
+      if (document.title && document.title !== this.maskTitle) {
         this.originalTitle = document.title;
       }
-      document.title = MASK_TITLE;
+      document.title = this.maskTitle;
+      this.appliedMaskTitle = this.maskTitle;
+      this.ownsTitle = true;
+    } else if (document.title !== this.maskTitle) {
+      document.title = this.maskTitle;
+      this.appliedMaskTitle = this.maskTitle;
     }
 
     if (!document.querySelector('link[data-cx-favicon="1"]')) {
