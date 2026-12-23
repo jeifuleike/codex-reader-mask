@@ -695,12 +695,29 @@ describe('ReaderApp UI integration', () => {
     await flush();
 
     const card = () => root.querySelector('.cx-card')!;
-    // Blur mode: media visible by default behind a blur class and reveals on click.
+    // Blur mode: media visible by default behind a blur class and reveals via a single toggle.
     expect(card().querySelector('.cx-media-grid.cx-open.cx-media-shielded')).not.toBeNull();
-    expect(card().querySelector('.cx-media-toggle')).toBeNull();
-    card().querySelector<HTMLElement>('img')?.click();
+    const toggle = card().querySelector<HTMLButtonElement>('.cx-media-toggle');
+    expect(toggle?.textContent).toContain('收起');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    const imgs = card().querySelectorAll('img');
+    for (const img of imgs) {
+      expect(img.getAttribute('role')).toBeNull();
+      expect(img.getAttribute('tabindex')).toBeNull();
+    }
+    const revealBtn = card().querySelector<HTMLButtonElement>('.cx-media-shield-btn');
+    expect(revealBtn?.getAttribute('aria-pressed')).toBe('false');
+    revealBtn?.click();
     await flush();
     expect(card().querySelector('.cx-media-grid.cx-media-revealed')).not.toBeNull();
+    expect(
+      card().querySelector<HTMLButtonElement>('.cx-media-shield-btn')?.getAttribute('aria-pressed')
+    ).toBe('true');
+
+    // Blur mode still lets users collapse the media list.
+    card().querySelector<HTMLButtonElement>('.cx-media-toggle')?.click();
+    await flush();
+    expect(card().querySelector('.cx-media-grid.cx-open')).toBeNull();
 
     // Collapse mode: media hidden behind a minimal placeholder button.
     emit({ imageShieldMode: 'collapse' });

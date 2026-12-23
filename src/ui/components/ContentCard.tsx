@@ -11,11 +11,12 @@ export const ImageShieldContext = createContext<ImageShieldMode>('off');
 
 export function ContentCard({ block }: ContentCardProps) {
   const imageShieldMode = useContext(ImageShieldContext);
-  const [mediaOpen, setMediaOpen] = useState(false);
+  const [mediaOpenOverride, setMediaOpenOverride] = useState<boolean | null>(null);
   const [shieldRevealed, setShieldRevealed] = useState(false);
   const [shieldExpanded, setShieldExpanded] = useState(false);
   const isClickable = Boolean(block.href || typeof block.onClick === 'function');
   const mediaCount = block.media?.length ?? 0;
+  const mediaOpen = mediaOpenOverride ?? imageShieldMode === 'blur';
 
   const handleCardClick = () => {
     if (typeof block.onClick === 'function') {
@@ -28,13 +29,14 @@ export function ContentCard({ block }: ContentCardProps) {
   const renderMediaGrid = () => {
     if (!block.media) return null;
     const isBlur = imageShieldMode === 'blur';
-    const gridClass = isBlur
-      ? shieldRevealed
-        ? 'cx-media-grid cx-open cx-media-shielded cx-media-revealed'
-        : 'cx-media-grid cx-open cx-media-shielded'
-      : mediaOpen
-        ? 'cx-media-grid cx-open'
-        : 'cx-media-grid';
+    const gridClass = [
+      'cx-media-grid',
+      mediaOpen ? 'cx-open' : '',
+      isBlur ? 'cx-media-shielded' : '',
+      isBlur && shieldRevealed ? 'cx-media-revealed' : ''
+    ]
+      .filter(Boolean)
+      .join(' ');
 
     return (
       <div class={gridClass}>
@@ -45,27 +47,6 @@ export function ContentCard({ block }: ContentCardProps) {
             alt={m.alt || ''}
             loading="lazy"
             class={isBlur ? 'cx-media-shield-img' : undefined}
-            role={isBlur ? 'button' : undefined}
-            tabIndex={isBlur ? 0 : undefined}
-            onClick={
-              isBlur
-                ? (e) => {
-                    e.stopPropagation();
-                    setShieldRevealed((prev) => !prev);
-                  }
-                : undefined
-            }
-            onKeyDown={
-              isBlur
-                ? (e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setShieldRevealed((prev) => !prev);
-                    }
-                  }
-                : undefined
-            }
           />
         ))}
       </div>
@@ -115,22 +96,34 @@ export function ContentCard({ block }: ContentCardProps) {
               </button>
               {shieldExpanded && renderMediaGrid()}
             </>
-          ) : imageShieldMode === 'blur' ? (
-            renderMediaGrid()
           ) : (
             <>
               <button
                 type="button"
                 class="cx-media-toggle"
+                aria-expanded={mediaOpen}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setMediaOpen((prev) => !prev);
+                  setMediaOpenOverride(!mediaOpen);
                 }}
               >
                 {mediaOpen
                   ? `[收起 ${mediaCount} 项媒体]`
                   : `[附件: ${mediaCount} 项媒体 · 点击展开]`}
               </button>
+              {imageShieldMode === 'blur' && (
+                <button
+                  type="button"
+                  class="cx-media-shield-btn"
+                  aria-pressed={shieldRevealed}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShieldRevealed((prev) => !prev);
+                  }}
+                >
+                  {shieldRevealed ? '[隐藏图片]' : '[显示图片]'}
+                </button>
+              )}
               {renderMediaGrid()}
             </>
           )}

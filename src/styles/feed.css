@@ -380,7 +380,6 @@
   transition: filter 0.18s ease, opacity 0.18s ease;
 }
 
-.cx-media-grid.cx-media-shielded .cx-media-shield-img:hover,
 .cx-media-grid.cx-media-revealed .cx-media-shield-img {
   filter: none;
   opacity: 1;
