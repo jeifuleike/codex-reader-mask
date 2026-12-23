@@ -152,6 +152,7 @@ export function PopupApp({
   const [maskTitleDraft, setMaskTitleDraft] = useState('');
   const [sceneDraft, setSceneDraft] = useState<CustomBossScene>({ ...EMPTY_BOSS_SCENE });
   const sceneDraftRef = useRef<CustomBossScene>({ ...EMPTY_BOSS_SCENE });
+  const dirtyDraftsRef = useRef({ bossUrl: false, maskTitle: false, scene: false });
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [syncedVisible, setSyncedVisible] = useState(false);
   const [activeUrl, setActiveUrl] = useState<string | null>(null);
@@ -173,11 +174,14 @@ export function PopupApp({
         if (cancelled) return;
         pendingSettingsRef.current = loaded;
         setSettings(loaded);
-        setBossUrlDraft(loaded.bossUrl);
-        setMaskTitleDraft(loaded.customMaskTitle);
-        const scene = draftFromScene(loaded.customBossScene);
-        sceneDraftRef.current = scene;
-        setSceneDraft(scene);
+        const dirty = dirtyDraftsRef.current;
+        if (!dirty.bossUrl) setBossUrlDraft(loaded.bossUrl);
+        if (!dirty.maskTitle) setMaskTitleDraft(loaded.customMaskTitle);
+        if (!dirty.scene) {
+          const scene = draftFromScene(loaded.customBossScene);
+          sceneDraftRef.current = scene;
+          setSceneDraft(scene);
+        }
       })
       .catch(() => {
         if (cancelled) return;
@@ -259,6 +263,7 @@ export function PopupApp({
 
   const commitBossUrl = (raw: string) => {
     const normalized = normalizeBossUrl(raw, settings.bossUrl);
+    dirtyDraftsRef.current.bossUrl = true;
     setBossUrlDraft(normalized);
     if (normalized !== settings.bossUrl) {
       update({ bossUrl: normalized });
@@ -275,12 +280,19 @@ export function PopupApp({
     });
   };
 
+  const editBossUrl = (value: string) => {
+    dirtyDraftsRef.current.bossUrl = true;
+    setBossUrlDraft(value);
+  };
+
   const updateMaskTitle = (value: string) => {
+    dirtyDraftsRef.current.maskTitle = true;
     setMaskTitleDraft(value);
     update({ customMaskTitle: value });
   };
 
   const updateSceneField = (field: keyof CustomBossScene, value: string) => {
+    dirtyDraftsRef.current.scene = true;
     const next = { ...sceneDraftRef.current, [field]: value };
     sceneDraftRef.current = next;
     setSceneDraft(next);
@@ -288,6 +300,7 @@ export function PopupApp({
   };
 
   const resetCustomScene = () => {
+    dirtyDraftsRef.current.scene = true;
     const empty = { ...EMPTY_BOSS_SCENE };
     sceneDraftRef.current = empty;
     setSceneDraft(empty);
@@ -363,7 +376,7 @@ export function PopupApp({
               aria-label="老板键跳转网址"
               placeholder="留空用代码遮罩，如 https://github.com"
               value={bossUrlDraft}
-              onInput={(e) => setBossUrlDraft((e.target as HTMLInputElement).value)}
+              onInput={(e) => editBossUrl((e.target as HTMLInputElement).value)}
               onBlur={() => commitBossUrl(bossUrlDraft)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {

@@ -355,6 +355,52 @@ describe('PopupApp control panel', () => {
     }
   });
 
+  it('keeps in-progress draft edits when the settings load resolves late', async () => {
+    const harness = installChromeSettings({
+      customMaskTitle: 'Stored Mask Title',
+      customBossScene: {
+        subtitle: 'Stored Subtitle',
+        language: 'Python',
+        userPrompt: 'Stored Prompt',
+        code: 'print(1)'
+      }
+    });
+    const staleLoaded = harness.read();
+    let resolveLoad: (settings: ReaderSettings) => void = () => {};
+    const loadPromise = new Promise<ReaderSettings>((resolve) => {
+      resolveLoad = resolve;
+    });
+
+    await mount(async () => null, {
+      loadSettingsImpl: () => loadPromise
+    });
+
+    const titleInput = root.querySelector<HTMLInputElement>('input[aria-label="自定义伪装标题"]');
+    const subtitleInput = root.querySelector<HTMLInputElement>(
+      'input[aria-label="自定义场景副标题"]'
+    );
+    expect(titleInput && subtitleInput).toBeTruthy();
+    if (!titleInput || !subtitleInput) return;
+
+    titleInput.value = 'Typed Title';
+    titleInput.dispatchEvent(new Event('input', { bubbles: true }));
+    subtitleInput.value = 'Typed Subtitle';
+    subtitleInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+
+    resolveLoad(staleLoaded);
+    await flush();
+
+    expect(root.querySelector<HTMLInputElement>('input[aria-label="自定义伪装标题"]')?.value).toBe(
+      'Typed Title'
+    );
+    expect(
+      root.querySelector<HTMLInputElement>('input[aria-label="自定义场景副标题"]')?.value
+    ).toBe('Typed Subtitle');
+    expect(harness.read().customMaskTitle).toBe('Typed Title');
+    expect(harness.read().customBossScene?.subtitle).toBe('Typed Subtitle');
+  });
+
   it('clamps the font size stepper at the 13px and 18px bounds', async () => {
     const harness = installChromeSettings({ fontSizePx: 18 });
     await mount(async () => null);
