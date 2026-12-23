@@ -2,6 +2,7 @@ export type AdapterMode = 'reader' | 'search' | 'feed';
 export type ThemeMode = 'light' | 'dark';
 export type ThemeOverride = 'auto' | ThemeMode;
 export type PageDirection = 'prev' | 'next';
+export type ImageShieldMode = 'off' | 'blur' | 'collapse';
 
 export interface MediaItem {
   src: string;
@@ -111,6 +112,13 @@ export interface PageRecord {
   animate: boolean;
 }
 
+export interface CustomBossScene {
+  subtitle: string;
+  language: string;
+  userPrompt: string;
+  code: string;
+}
+
 export interface ReaderSettings {
   maskChapters: boolean;
   enabled: boolean;
@@ -129,4 +137,12 @@ export interface ReaderSettings {
   bossUrl: string;
   /** Adapter ids whose disguised shell is disabled on their own site only. */
   disabledAdapters: string[];
+  /** Custom mask title; empty falls back to the built-in disguised title. */
+  customMaskTitle: string;
+  /** User-defined Boss Key scene; `null` uses the built-in scene rotation. */
+  customBossScene: CustomBossScene | null;
+  /** How images are shielded in the disguised feed. */
+  imageShieldMode: ImageShieldMode;
+  /** Auto-scroll speed in px/s. */
+  autoScrollSpeed: number;
 }

@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  CUSTOM_BOSS_SCENE_ID,
+  MASK_TITLE,
+  MASK_TITLE_MAX_LENGTH,
+  createCustomBossScene,
+  normalizeCustomMaskTitle,
+  resolveMaskTitle
+} from '../src/config/disguise';
+import {
   DEFAULT_SETTINGS,
+  SETTINGS_LIMITS,
   isShellEnabled,
   loadSettings,
   loadSettingsOrThrow,
@@ -10,6 +19,7 @@ import {
   saveSettings,
   saveSettingsOrThrow
 } from '../src/core/storage';
+import { TitleMaskController } from '../src/core/title-mask';
 import type { ReaderSettings } from '../src/types/adapter';
 
 type ChromeMock = {
@@ -80,8 +90,71 @@ describe('normalizeSettings', () => {
       chatWidthPx: 780,
       themeOverride: 'auto',
       sidebarCollapsed: false,
-      disabledAdapters: []
+      disabledAdapters: [],
+      customMaskTitle: '',
+      customBossScene: null,
+      imageShieldMode: 'off',
+      autoScrollSpeed: 36
     });
+  });
+
+  it('normalizes the new custom mask title, boss scene, image shield and auto-scroll fields', () => {
+    expect(normalizeSettings({ customMaskTitle: '  Work Notes  ' }).customMaskTitle).toBe(
+      'Work Notes'
+    );
+    expect(normalizeSettings({ customMaskTitle: 42 as unknown as string }).customMaskTitle).toBe(
+      ''
+    );
+    expect(
+      normalizeSettings({ customMaskTitle: 'x'.repeat(MASK_TITLE_MAX_LENGTH + 20) }).customMaskTitle
+        .length
+    ).toBe(MASK_TITLE_MAX_LENGTH);
+
+    const scene = normalizeSettings({
+      customBossScene: {
+        subtitle: '  自定义标题  ',
+        language: ' TypeScript ',
+        userPrompt: '  解释这段代码  ',
+        code: '  const a = 1;  '
+      }
+    }).customBossScene;
+    expect(scene).toEqual({
+      subtitle: '自定义标题',
+      language: 'TypeScript',
+      userPrompt: '解释这段代码',
+      code: 'const a = 1;'
+    });
+    expect(
+      normalizeSettings({ customBossScene: 'nope' as unknown as ReaderSettings['customBossScene'] })
+        .customBossScene
+    ).toBeNull();
+    expect(
+      normalizeSettings({
+        customBossScene: { subtitle: ' ', language: '', userPrompt: ' ', code: '' }
+      }).customBossScene
+    ).toBeNull();
+
+    expect(normalizeSettings({ imageShieldMode: 'blur' }).imageShieldMode).toBe('blur');
+    expect(normalizeSettings({ imageShieldMode: 'collapse' }).imageShieldMode).toBe('collapse');
+    expect(
+      normalizeSettings({
+        imageShieldMode: 'mosaic' as unknown as ReaderSettings['imageShieldMode']
+      }).imageShieldMode
+    ).toBe('off');
+
+    expect(normalizeSettings({ autoScrollSpeed: 1 }).autoScrollSpeed).toBe(
+      SETTINGS_LIMITS.autoScrollSpeed.min
+    );
+    expect(normalizeSettings({ autoScrollSpeed: 999 }).autoScrollSpeed).toBe(
+      SETTINGS_LIMITS.autoScrollSpeed.max
+    );
+    expect(normalizeSettings({ autoScrollSpeed: 47.6 }).autoScrollSpeed).toBe(48);
+    expect(
+      normalizeSettings({ autoScrollSpeed: 'fast' as unknown as number }).autoScrollSpeed
+    ).toBe(36);
+    expect(normalizeSettings({ autoScrollSpeed: Number.POSITIVE_INFINITY }).autoScrollSpeed).toBe(
+      36
+    );
   });
 
   it('loads legacy records that only carry the original three fields', () => {
@@ -234,5 +307,80 @@ describe('chrome.storage persistence', () => {
     expect(normalizeSettings({ pageMaxChars: 100 }).pageMaxChars).toBe(800);
     expect(normalizeSettings({ pageMaxChars: 99999 }).pageMaxChars).toBe(12000);
     expect(normalizeSettings({ pageMaxChars: 6000 }).pageMaxChars).toBe(6000);
+  });
+
+  it('fills new fields with defaults for legacy stored records and persists custom values', async () => {
+    installChrome(LEGACY);
+    const loaded = await loadSettings();
+    expect(loaded.customMaskTitle).toBe('');
+    expect(loaded.customBossScene).toBeNull();
+    expect(loaded.imageShieldMode).toBe('off');
+    expect(loaded.autoScrollSpeed).toBe(36);
+
+    const saved = await saveSettings({
+      customMaskTitle: '  Weekly Sync  ',
+      imageShieldMode: 'blur',
+      autoScrollSpeed: 200,
+      customBossScene: {
+        subtitle: 'Code Review',
+        language: 'Go',
+        userPrompt: 'Explain this handler',
+        code: 'func main() {}'
+      }
+    });
+    expect(saved.customMaskTitle).toBe('Weekly Sync');
+    expect(saved.imageShieldMode).toBe('blur');
+    expect(saved.autoScrollSpeed).toBe(SETTINGS_LIMITS.autoScrollSpeed.max);
+    expect(saved.customBossScene?.subtitle).toBe('Code Review');
+  });
+});
+
+describe('disguise helpers', () => {
+  it('trims and length-limits the custom mask title with a safe fallback', () => {
+    expect(normalizeCustomMaskTitle('  Hello  ')).toBe('Hello');
+    expect(normalizeCustomMaskTitle(undefined)).toBe('');
+    expect(normalizeCustomMaskTitle('x'.repeat(MASK_TITLE_MAX_LENGTH + 5))).toBe(
+      'x'.repeat(MASK_TITLE_MAX_LENGTH)
+    );
+    expect(resolveMaskTitle('')).toBe(MASK_TITLE);
+    expect(resolveMaskTitle('   ')).toBe(MASK_TITLE);
+    expect(resolveMaskTitle('  Custom Title ')).toBe('Custom Title');
+  });
+
+  it('builds a custom boss scene without requiring HTML injection', () => {
+    const scene = createCustomBossScene({
+      subtitle: '  Debug Session ',
+      language: 'Rust',
+      userPrompt: '  Why does this borrow fail? ',
+      code: 'fn main() {}'
+    });
+    expect(scene).not.toBeNull();
+    expect(scene?.id).toBe(CUSTOM_BOSS_SCENE_ID);
+    expect(scene?.subtitle).toBe('Debug Session');
+    expect(scene?.language).toBe('Rust');
+    expect(scene?.userPrompt).toBe('Why does this borrow fail?');
+    expect(scene?.code).toBe('fn main() {}');
+    expect(createCustomBossScene(null)).toBeNull();
+    expect(
+      createCustomBossScene({ subtitle: '', language: '', userPrompt: '', code: '' })
+    ).toBeNull();
+  });
+
+  it('applies a custom mask title through TitleMaskController and restores the original title', () => {
+    document.title = 'Original Host';
+    const controller = new TitleMaskController();
+    controller.start();
+    expect(document.title).toBe(MASK_TITLE);
+
+    controller.setMaskTitle('  Custom Mask  ');
+    expect(document.title).toBe('Custom Mask');
+
+    controller.setHidden(true);
+    expect(document.title).toBe('Original Host');
+
+    controller.setHidden(false);
+    controller.setMaskTitle('   ');
+    expect(document.title).toBe(MASK_TITLE);
+    controller.dispose();
   });
 });
