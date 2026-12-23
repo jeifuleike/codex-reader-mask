@@ -11,6 +11,7 @@ export class TitleMaskController {
   private originalFavicons: FaviconInfo[] = [];
   private maskTitle = MASK_TITLE;
   private appliedMaskTitle: string | null = null;
+  private ownsTitle = false;
   private isHidden = false;
   private observer: MutationObserver | null = null;
 
@@ -43,6 +44,7 @@ export class TitleMaskController {
     this.observer?.disconnect();
     this.observer = null;
     this.appliedMaskTitle = null;
+    this.ownsTitle = false;
   }
 
   private captureOriginalFavicons(): void {
@@ -57,6 +59,7 @@ export class TitleMaskController {
   private apply(): void {
     if (this.isHidden) {
       this.appliedMaskTitle = null;
+      this.ownsTitle = false;
       if (document.title !== this.originalTitle) {
         document.title = this.originalTitle;
       }
@@ -75,15 +78,21 @@ export class TitleMaskController {
       return;
     }
 
-    const ownsTitle = this.appliedMaskTitle !== null && document.title === this.appliedMaskTitle;
-    if (document.title !== this.maskTitle) {
-      if (!ownsTitle && document.title) {
+    if (this.ownsTitle && document.title !== this.appliedMaskTitle) {
+      this.appliedMaskTitle = null;
+      this.ownsTitle = false;
+    }
+
+    if (!this.ownsTitle) {
+      if (document.title && document.title !== this.maskTitle) {
         this.originalTitle = document.title;
       }
       document.title = this.maskTitle;
       this.appliedMaskTitle = this.maskTitle;
-    } else if (!ownsTitle) {
-      this.appliedMaskTitle = null;
+      this.ownsTitle = true;
+    } else if (document.title !== this.maskTitle) {
+      document.title = this.maskTitle;
+      this.appliedMaskTitle = this.maskTitle;
     }
 
     if (!document.querySelector('link[data-cx-favicon="1"]')) {

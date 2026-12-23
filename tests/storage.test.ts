@@ -384,7 +384,7 @@ describe('disguise helpers', () => {
     controller.dispose();
   });
 
-  it('clears ownership when the host sets the same title without a controller write', () => {
+  it('keeps the original title when the host coincidentally sets the mask title while hidden', () => {
     document.title = 'Original Host';
     const controller = new TitleMaskController();
     controller.start();
@@ -396,7 +396,7 @@ describe('disguise helpers', () => {
     expect(document.title).toBe('Custom Mask');
 
     controller.setHidden(true);
-    expect(document.title).toBe(MASK_TITLE);
+    expect(document.title).toBe('Original Host');
     controller.dispose();
   });
 

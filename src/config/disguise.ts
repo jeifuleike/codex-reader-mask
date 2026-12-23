@@ -1,4 +1,4 @@
-import type { CustomBossScene } from '../types/adapter';
+import type { BossScene, CustomBossScene } from '../types/adapter';
 
 export const MASK_TITLE = 'Codex - Architecture & Refactoring';
 export const MASK_TITLE_MAX_LENGTH = 80;
@@ -44,17 +44,6 @@ export const FOLLOWUP_PROMPTS: readonly string[] = [
 
 export const INITIAL_PROMPT =
   '请结合当前上下文，把这段架构演进与核心脉络整理成连贯说明，保留完整细节。';
-
-export interface BossScene {
-  id: string;
-  subtitle: string;
-  language: string;
-  thinkingSeconds: number;
-  userPrompt: string;
-  intro: string;
-  code: string;
-  constraints: readonly string[];
-}
 
 export const BOSS_SCENES: readonly BossScene[] = [
   {

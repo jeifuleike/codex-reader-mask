@@ -119,6 +119,17 @@ export interface CustomBossScene {
   code: string;
 }
 
+export interface BossScene {
+  id: string;
+  subtitle: string;
+  language: string;
+  thinkingSeconds: number;
+  userPrompt: string;
+  intro: string;
+  code: string;
+  constraints: readonly string[];
+}
+
 export interface ReaderSettings {
   maskChapters: boolean;
   enabled: boolean;
