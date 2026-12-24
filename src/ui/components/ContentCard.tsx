@@ -9,8 +9,29 @@ interface ContentCardProps {
 /** Propagates the image shield mode without threading it through MessageTurn props. */
 export const ImageShieldContext = createContext<ImageShieldMode>('off');
 
+function mediaStateKey(block: CardBlock, imageShieldMode: ImageShieldMode): string {
+  const media = block.media ?? [];
+  return `${imageShieldMode}|${media.map((m) => `${m.src}\u0000${m.alt ?? ''}`).join('\u0001')}`;
+}
+
 export function ContentCard({ block }: ContentCardProps) {
   const imageShieldMode = useContext(ImageShieldContext);
+  return (
+    <ContentCardBody
+      key={mediaStateKey(block, imageShieldMode)}
+      block={block}
+      imageShieldMode={imageShieldMode}
+    />
+  );
+}
+
+function ContentCardBody({
+  block,
+  imageShieldMode
+}: {
+  block: CardBlock;
+  imageShieldMode: ImageShieldMode;
+}) {
   const [mediaOpenOverride, setMediaOpenOverride] = useState<boolean | null>(null);
   const [shieldRevealed, setShieldRevealed] = useState(false);
   const [shieldExpanded, setShieldExpanded] = useState(false);
@@ -29,6 +50,7 @@ export function ContentCard({ block }: ContentCardProps) {
   const renderMediaGrid = () => {
     if (!block.media) return null;
     const isBlur = imageShieldMode === 'blur';
+    const shielded = isBlur && !shieldRevealed;
     const gridClass = [
       'cx-media-grid',
       mediaOpen ? 'cx-open' : '',
@@ -40,15 +62,19 @@ export function ContentCard({ block }: ContentCardProps) {
 
     return (
       <div class={gridClass}>
-        {block.media.map((m) => (
-          <img
-            key={m.src}
-            src={m.src}
-            alt={m.alt || ''}
-            loading="lazy"
-            class={isBlur ? 'cx-media-shield-img' : undefined}
-          />
-        ))}
+        {block.media.map((m) =>
+          shielded ? (
+            <div key={m.src} class="cx-media-shield-placeholder" aria-hidden="true" />
+          ) : (
+            <img
+              key={m.src}
+              src={m.src}
+              alt={m.alt || ''}
+              loading="lazy"
+              class={isBlur ? 'cx-media-shield-img' : undefined}
+            />
+          )
+        )}
       </div>
     );
   };

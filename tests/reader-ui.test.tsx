@@ -634,10 +634,16 @@ describe('ReaderApp UI integration', () => {
     expect(nextId).not.toBe('');
 
     // The custom scene joins the full rotation: advancing through all scenes returns to it.
-    const sceneCount = 6;
-    for (let i = 1; i < sceneCount; i++) {
+    const seen = new Set([nextId]);
+    for (let i = 0; i < 50; i++) {
+      const before = overlay()?.dataset.sceneId;
       overlay()?.querySelector<HTMLButtonElement>('.cx-boss-next')?.click();
       await flush();
+      const after = overlay()?.dataset.sceneId ?? '';
+      if (after === 'custom') break;
+      expect(seen.has(after), `scene ${after} repeated before returning to custom`).toBe(false);
+      seen.add(after);
+      expect(after).not.toBe(before);
     }
     expect(overlay()?.dataset.sceneId).toBe('custom');
 
@@ -695,21 +701,24 @@ describe('ReaderApp UI integration', () => {
     await flush();
 
     const card = () => root.querySelector('.cx-card')!;
-    // Blur mode: media visible by default behind a blur class and reveals via a single toggle.
+    // Blur mode: media visible by default, but no `img` or `src` is rendered until revealed.
     expect(card().querySelector('.cx-media-grid.cx-open.cx-media-shielded')).not.toBeNull();
+    expect(card().querySelector('.cx-media-shield-placeholder')).not.toBeNull();
+    expect(card().querySelector('img')).toBeNull();
+    expect(card().querySelector('[src]')).toBeNull();
     const toggle = card().querySelector<HTMLButtonElement>('.cx-media-toggle');
     expect(toggle?.textContent).toContain('收起');
     expect(toggle?.getAttribute('aria-expanded')).toBe('true');
-    const imgs = card().querySelectorAll('img');
-    for (const img of imgs) {
-      expect(img.getAttribute('role')).toBeNull();
-      expect(img.getAttribute('tabindex')).toBeNull();
-    }
     const revealBtn = card().querySelector<HTMLButtonElement>('.cx-media-shield-btn');
     expect(revealBtn?.getAttribute('aria-pressed')).toBe('false');
     revealBtn?.click();
     await flush();
     expect(card().querySelector('.cx-media-grid.cx-media-revealed')).not.toBeNull();
+    expect(card().querySelectorAll('img')).toHaveLength(1);
+    for (const img of card().querySelectorAll('img')) {
+      expect(img.getAttribute('role')).toBeNull();
+      expect(img.getAttribute('tabindex')).toBeNull();
+    }
     expect(
       card().querySelector<HTMLButtonElement>('.cx-media-shield-btn')?.getAttribute('aria-pressed')
     ).toBe('true');
@@ -719,15 +728,24 @@ describe('ReaderApp UI integration', () => {
     await flush();
     expect(card().querySelector('.cx-media-grid.cx-open')).toBeNull();
 
-    // Collapse mode: media hidden behind a minimal placeholder button.
+    // Collapse mode: media hidden behind a minimal placeholder button, and stale reveal/collapse
+    // state from the previous mode must not leak into the new shield mode.
     emit({ imageShieldMode: 'collapse' });
     await flush();
     const shieldBtn = card().querySelector<HTMLButtonElement>('.cx-media-shield-btn');
     expect(shieldBtn?.textContent).toBe('View attachment');
     expect(card().querySelector('img')).toBeNull();
+    expect(card().querySelector('.cx-media-grid')).toBeNull();
     shieldBtn?.click();
     await flush();
-    expect(card().querySelector('img')).not.toBeNull();
+    expect(card().querySelectorAll('img')).toHaveLength(1);
+
+    // Switching back to blur starts from the blur default (open + shielded, not revealed).
+    emit({ imageShieldMode: 'blur' });
+    await flush();
+    expect(card().querySelector('.cx-media-grid.cx-open.cx-media-shielded')).not.toBeNull();
+    expect(card().querySelector('.cx-media-grid.cx-media-revealed')).toBeNull();
+    expect(card().querySelector('img')).toBeNull();
 
     // Off mode keeps the existing toggle behavior.
     emit({ imageShieldMode: 'off' });

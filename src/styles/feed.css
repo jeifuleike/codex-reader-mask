@@ -357,6 +357,15 @@
   border: 1px solid var(--cx-border);
 }
 
+.cx-media-shield-placeholder {
+  width: 100%;
+  min-height: 140px;
+  max-height: 280px;
+  border-radius: 8px;
+  border: 1px solid var(--cx-border);
+  background: var(--cx-bg-hover);
+}
+
 .cx-media-shield-btn {
   border: 1px solid var(--cx-border);
   background: transparent;
