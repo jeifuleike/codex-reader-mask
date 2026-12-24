@@ -282,6 +282,125 @@ describe('PopupApp control panel', () => {
     }
   });
 
+  it('syncs custom mask title, image shield mode, and custom boss scene fields in real time', async () => {
+    const harness = installChromeSettings();
+    await mount(async () => null);
+
+    const titleInput = root.querySelector<HTMLInputElement>('input[aria-label="自定义伪装标题"]');
+    expect(titleInput).toBeTruthy();
+    if (titleInput) {
+      titleInput.value = 'Infra Review Notes';
+      titleInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+      expect(harness.read().customMaskTitle).toBe('Infra Review Notes');
+    }
+
+    const blurBtn = findSegment(root, '.popup-segment[data-image-shield="blur"]');
+    blurBtn?.click();
+    await flush();
+    expect(harness.read().imageShieldMode).toBe('blur');
+    expect(
+      findSegment(root, '.popup-segment[data-image-shield="blur"]')?.classList.contains('is-active')
+    ).toBe(true);
+
+    findSegment(root, '.popup-segment[data-image-shield="collapse"]')?.click();
+    await flush();
+    expect(harness.read().imageShieldMode).toBe('collapse');
+
+    const subtitle = root.querySelector<HTMLInputElement>('input[aria-label="自定义场景副标题"]');
+    const language = root.querySelector<HTMLInputElement>('input[aria-label="自定义场景语言"]');
+    const prompt = root.querySelector<HTMLTextAreaElement>('textarea[aria-label="自定义场景提问"]');
+    const code = root.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="自定义场景代码片段"]'
+    );
+    expect(subtitle && language && prompt && code).toBeTruthy();
+
+    if (subtitle && language && prompt && code) {
+      subtitle.value = '支付对账排查';
+      subtitle.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+      language.value = 'SQL';
+      language.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+      prompt.value = '如何定位对账差异？';
+      prompt.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+      code.value = 'SELECT 1;';
+      code.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+
+      expect(harness.read().customBossScene).toEqual({
+        subtitle: '支付对账排查',
+        language: 'SQL',
+        userPrompt: '如何定位对账差异？',
+        code: 'SELECT 1;'
+      });
+    }
+
+    const resetBtn = root.querySelector<HTMLButtonElement>('.popup-scene-reset');
+    resetBtn?.click();
+    await flush();
+    expect(harness.read().customBossScene).toBeNull();
+    expect(
+      root.querySelector<HTMLInputElement>('input[aria-label="自定义场景副标题"]')?.value
+    ).toBe('');
+
+    // Clearing the custom mask title falls back to an empty stored value.
+    const titleAfter = root.querySelector<HTMLInputElement>('input[aria-label="自定义伪装标题"]');
+    if (titleAfter) {
+      titleAfter.value = '';
+      titleAfter.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+      expect(harness.read().customMaskTitle).toBe('');
+    }
+  });
+
+  it('keeps in-progress draft edits when the settings load resolves late', async () => {
+    const harness = installChromeSettings({
+      customMaskTitle: 'Stored Mask Title',
+      customBossScene: {
+        subtitle: 'Stored Subtitle',
+        language: 'Python',
+        userPrompt: 'Stored Prompt',
+        code: 'print(1)'
+      }
+    });
+    const staleLoaded = harness.read();
+    let resolveLoad: (settings: ReaderSettings) => void = () => {};
+    const loadPromise = new Promise<ReaderSettings>((resolve) => {
+      resolveLoad = resolve;
+    });
+
+    await mount(async () => null, {
+      loadSettingsImpl: () => loadPromise
+    });
+
+    const titleInput = root.querySelector<HTMLInputElement>('input[aria-label="自定义伪装标题"]');
+    const subtitleInput = root.querySelector<HTMLInputElement>(
+      'input[aria-label="自定义场景副标题"]'
+    );
+    expect(titleInput && subtitleInput).toBeTruthy();
+    if (!titleInput || !subtitleInput) return;
+
+    titleInput.value = 'Typed Title';
+    titleInput.dispatchEvent(new Event('input', { bubbles: true }));
+    subtitleInput.value = 'Typed Subtitle';
+    subtitleInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+
+    resolveLoad(staleLoaded);
+    await flush();
+
+    expect(root.querySelector<HTMLInputElement>('input[aria-label="自定义伪装标题"]')?.value).toBe(
+      'Typed Title'
+    );
+    expect(
+      root.querySelector<HTMLInputElement>('input[aria-label="自定义场景副标题"]')?.value
+    ).toBe('Typed Subtitle');
+    expect(harness.read().customMaskTitle).toBe('Typed Title');
+    expect(harness.read().customBossScene?.subtitle).toBe('Typed Subtitle');
+  });
+
   it('clamps the font size stepper at the 13px and 18px bounds', async () => {
     const harness = installChromeSettings({ fontSizePx: 18 });
     await mount(async () => null);

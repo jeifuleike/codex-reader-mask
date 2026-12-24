@@ -593,6 +593,168 @@ describe('ReaderApp UI integration', () => {
     expect(overlay()?.classList.contains('cx-open')).toBe(true);
   });
 
+  it('prioritizes a custom boss scene, rotates it with Next Scene, and renders it as plain text', async () => {
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+    const { emit } = installChromeSettings({
+      customBossScene: {
+        subtitle: '支付对账脚本排查',
+        language: 'SQL',
+        userPrompt: '<img src=x onerror=alert(1)> 如何排查对账差异？',
+        code: 'SELECT * FROM ledger WHERE diff <> 0;'
+      }
+    });
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('mock-site', emitRef)} />, root);
+    await flush();
+
+    const overlay = () => root.querySelector<HTMLElement>('#cx-boss-overlay');
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { altKey: true, code: 'KeyQ', bubbles: true })
+    );
+    await flush();
+
+    expect(overlay()?.dataset.sceneId).toBe('custom');
+    expect(overlay()?.querySelector('.cx-boss-subtitle')?.textContent).toBe('支付对账脚本排查');
+    expect(overlay()?.querySelector('.cx-user-bubble')?.textContent).toContain(
+      '<img src=x onerror=alert(1)>'
+    );
+    expect(overlay()?.querySelector('.cx-boss-pre code')?.textContent).toBe(
+      'SELECT * FROM ledger WHERE diff <> 0;'
+    );
+    // External-looking prompt text must never be parsed into HTML nodes.
+    expect(overlay()?.querySelector('img')).toBeNull();
+
+    // Next Scene leaves the custom scene and cycles through built-in scenes.
+    overlay()?.querySelector<HTMLButtonElement>('.cx-boss-next')?.click();
+    await flush();
+    const nextId = overlay()?.dataset.sceneId;
+    expect(nextId).not.toBe('custom');
+    expect(nextId).not.toBe('');
+
+    // The custom scene joins the full rotation: advancing through all scenes returns to it.
+    const seen = new Set([nextId]);
+    for (let i = 0; i < 50; i++) {
+      const before = overlay()?.dataset.sceneId;
+      overlay()?.querySelector<HTMLButtonElement>('.cx-boss-next')?.click();
+      await flush();
+      const after = overlay()?.dataset.sceneId ?? '';
+      if (after === 'custom') break;
+      expect(seen.has(after), `scene ${after} repeated before returning to custom`).toBe(false);
+      seen.add(after);
+      expect(after).not.toBe(before);
+    }
+    expect(overlay()?.dataset.sceneId).toBe('custom');
+
+    // Clearing the custom scene falls back to the built-in rotation.
+    emit({ customBossScene: null });
+    await flush();
+    expect(overlay()?.dataset.sceneId).not.toBe('custom');
+  });
+
+  it('Syncs customMaskTitle to the disguised document title and restores it on hide', async () => {
+    document.title = 'Original WeRead Page';
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+    const { emit } = installChromeSettings({
+      customMaskTitle: 'Infra Notes',
+      disabledAdapters: ['weread']
+    });
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('weread', emitRef)} />, root);
+    await flush();
+
+    // Disabled adapter keeps the host title even with a custom mask title configured.
+    expect(document.title).toBe('Original WeRead Page');
+
+    emit({ disabledAdapters: [] });
+    await flush();
+    expect(document.title).toBe('Infra Notes');
+
+    emit({ customMaskTitle: '' });
+    await flush();
+    expect(document.title).toBe('Codex - Architecture & Refactoring');
+
+    emit({ customMaskTitle: 'Weekly Sync' });
+    await flush();
+    expect(document.title).toBe('Weekly Sync');
+  });
+
+  it('applies image shield blur and collapse modes to card media', async () => {
+    const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
+    const { emit } = installChromeSettings({ imageShieldMode: 'blur' });
+
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    render(<ReaderApp adapter={makeAdapter('mock-site', emitRef)} />, root);
+    await flush();
+
+    emitRef.current!([
+      {
+        type: 'card',
+        title: 'media card',
+        media: [{ src: 'https://example.com/a.png', alt: 'a' }]
+      }
+    ]);
+    await flush();
+
+    const card = () => root.querySelector('.cx-card')!;
+    // Blur mode: media visible by default, but no `img` or `src` is rendered until revealed.
+    expect(card().querySelector('.cx-media-grid.cx-open.cx-media-shielded')).not.toBeNull();
+    expect(card().querySelector('.cx-media-shield-placeholder')).not.toBeNull();
+    expect(card().querySelector('img')).toBeNull();
+    expect(card().querySelector('[src]')).toBeNull();
+    const toggle = card().querySelector<HTMLButtonElement>('.cx-media-toggle');
+    expect(toggle?.textContent).toContain('收起');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    const revealBtn = card().querySelector<HTMLButtonElement>('.cx-media-shield-btn');
+    expect(revealBtn?.getAttribute('aria-pressed')).toBe('false');
+    revealBtn?.click();
+    await flush();
+    expect(card().querySelector('.cx-media-grid.cx-media-revealed')).not.toBeNull();
+    expect(card().querySelectorAll('img')).toHaveLength(1);
+    for (const img of card().querySelectorAll('img')) {
+      expect(img.getAttribute('role')).toBeNull();
+      expect(img.getAttribute('tabindex')).toBeNull();
+    }
+    expect(
+      card().querySelector<HTMLButtonElement>('.cx-media-shield-btn')?.getAttribute('aria-pressed')
+    ).toBe('true');
+
+    // Blur mode still lets users collapse the media list.
+    card().querySelector<HTMLButtonElement>('.cx-media-toggle')?.click();
+    await flush();
+    expect(card().querySelector('.cx-media-grid.cx-open')).toBeNull();
+
+    // Collapse mode: media hidden behind a minimal placeholder button, and stale reveal/collapse
+    // state from the previous mode must not leak into the new shield mode.
+    emit({ imageShieldMode: 'collapse' });
+    await flush();
+    const shieldBtn = card().querySelector<HTMLButtonElement>('.cx-media-shield-btn');
+    expect(shieldBtn?.textContent).toBe('View attachment');
+    expect(card().querySelector('img')).toBeNull();
+    expect(card().querySelector('.cx-media-grid')).toBeNull();
+    shieldBtn?.click();
+    await flush();
+    expect(card().querySelectorAll('img')).toHaveLength(1);
+
+    // Switching back to blur starts from the blur default (open + shielded, not revealed).
+    emit({ imageShieldMode: 'blur' });
+    await flush();
+    expect(card().querySelector('.cx-media-grid.cx-open.cx-media-shielded')).not.toBeNull();
+    expect(card().querySelector('.cx-media-grid.cx-media-revealed')).toBeNull();
+    expect(card().querySelector('img')).toBeNull();
+
+    // Off mode keeps the existing toggle behavior.
+    emit({ imageShieldMode: 'off' });
+    await flush();
+    expect(card().querySelector('.cx-media-toggle')).not.toBeNull();
+    expect(card().querySelector('.cx-media-shield-btn')).toBeNull();
+    expect(card().querySelector('.cx-media-grid.cx-media-shielded')).toBeNull();
+  });
+
   it('toggles the boss key with a double Escape and ignores IME composition', async () => {
     const emitRef: { current: ((blocks: ContentBlock[]) => void) | null } = { current: null };
 
